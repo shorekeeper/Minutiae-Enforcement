@@ -3,27 +3,26 @@ package org.synergyst.minutiae.engine;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Sliding-window recurrence tracker keyed by an opaque partition string.
  *
  * <p>Each partition is tracked by a fixed-capacity ring of occurrence
  * timestamps sized to its required recurrence count. Recording an occurrence
- * pushes the current timestamp, overwriting the oldest when the ring is full, so
- * the ring always retains the most recent {@code count} timestamps. The window
- * triggers when all {@code count} retained timestamps fall within the trailing
- * span; on triggering, the partition's ring is cleared so that recurrence must
+ * pushes the current timestamp, overwriting the oldest when the ring is full,
+ * so the ring always retains the most recent {@code count} timestamps. The
+ * window triggers when all {@code count} retained timestamps fall within the
+ * trailing span; on triggering, the ring is cleared so that recurrence must
  * re-accrue from zero, bounding the firing rate a sustained event stream can
  * induce.
  *
- * <p>The ring holds timestamps in a primitive {@code long} array, avoiding
- * per-occurrence allocation and boxing on the hot path. Idle partitions are
- * reclaimed by an amortised sweep triggered periodically from within
- * {@link #record}, so a partition for a subject that ceases to offend does not
- * accumulate indefinitely without any external scheduler.
+ * <p>Partitions are held in a concurrent map and each ring guards its own
+ * state under its monitor. Records arrive from the server main thread and from
+ * the asynchronous chat thread concurrently.
  *
- * <p>The backing partition map is concurrent; per-partition ring state is
- * confined to the single dispatch path that records against it.
+ * <p>Idle partitions are reclaimed by an amortised sweep triggered from within
+ * {@link #record} on a lock-free counter, requiring no external scheduler.
  */
 public final class WindowTracker {
 
@@ -31,30 +30,58 @@ public final class WindowTracker {
     private static final long IDLE_MS = 3_600_000L;
 
     private static final class Ring {
-        final long[] stamps;
-        int count;
-        int head;
+
+        private final long[] stamps;
+        private int count;
+        private int head;
 
         Ring(final int capacity) {
             this.stamps = new long[capacity];
         }
 
-        long newest() {
-            if (count == 0) {
-                return Long.MIN_VALUE;
+        synchronized boolean record(final long now, final int count, final long withinMs) {
+            stamps[head] = now;
+            head = (head + 1) % stamps.length;
+            if (this.count < stamps.length) {
+                this.count++;
             }
-            final int idx = (head - 1 + stamps.length) % stamps.length;
-            return stamps[idx];
+            if (this.count < count) {
+                return false;
+            }
+            if (inWindow(now, withinMs) >= count) {
+                this.count = 0;
+                this.head = 0;
+                return true;
+            }
+            return false;
         }
 
-        void clear() {
-            count = 0;
-            head = 0;
+        synchronized int windowCount(final long now, final long withinMs) {
+            return inWindow(now, withinMs);
+        }
+
+        synchronized boolean idle(final long horizon) {
+            if (count == 0) {
+                return true;
+            }
+            return stamps[(head - 1 + stamps.length) % stamps.length] < horizon;
+        }
+
+        private int inWindow(final long now, final long withinMs) {
+            final long cutoff = now - withinMs;
+            int valid = 0;
+            for (int i = 0; i < count; i++) {
+                final int idx = (head - count + i + stamps.length * 2) % stamps.length;
+                if (stamps[idx] > cutoff) {
+                    valid++;
+                }
+            }
+            return valid;
         }
     }
 
     private final Map<String, Ring> partitions = new ConcurrentHashMap<>(64);
-    private int opCounter;
+    private final AtomicInteger opCounter = new AtomicInteger();
 
     /**
      * Records an occurrence against a partition and reports whether the window
@@ -69,37 +96,14 @@ public final class WindowTracker {
      */
     public boolean record(final String key, final long now, final int count, final long withinMs) {
         maybeSweep(now);
-
-        final Ring ring = partitions.computeIfAbsent(key, k -> new Ring(count));
-        ring.stamps[ring.head] = now;
-        ring.head = (ring.head + 1) % ring.stamps.length;
-        if (ring.count < ring.stamps.length) {
-            ring.count++;
-        }
-
-        if (ring.count < count) {
-            return false;
-        }
-        final long cutoff = now - withinMs;
-        int valid = 0;
-        for (int i = 0; i < ring.count; i++) {
-            final int idx = (ring.head - ring.count + i + ring.stamps.length * 2) % ring.stamps.length;
-            if (ring.stamps[idx] > cutoff) {
-                valid++;
-            }
-        }
-        if (valid >= count) {
-            ring.clear();
-            return true;
-        }
-        return false;
+        return partitions.computeIfAbsent(key, k -> new Ring(count)).record(now, count, withinMs);
     }
 
     /**
      * Evicts partitions whose most recent occurrence predates the idle horizon.
      *
-     * @param now       the reference time in epoch milliseconds
-     * @param maxAgeMs  the idle horizon in milliseconds
+     * @param now      the reference time in epoch milliseconds
+     * @param maxAgeMs the idle horizon in milliseconds
      * @return the number of partitions evicted
      */
     public int evictStale(final long now, final long maxAgeMs) {
@@ -107,8 +111,7 @@ public final class WindowTracker {
         int evicted = 0;
         final Iterator<Map.Entry<String, Ring>> it = partitions.entrySet().iterator();
         while (it.hasNext()) {
-            final Ring ring = it.next().getValue();
-            if (ring.count == 0 || ring.newest() < horizon) {
+            if (it.next().getValue().idle(horizon)) {
                 it.remove();
                 evicted++;
             }
@@ -119,25 +122,14 @@ public final class WindowTracker {
     /**
      * Returns the number of in-window occurrences retained for a partition.
      *
-     * @param key the partition key
-     * @param now the reference time
+     * @param key      the partition key
+     * @param now      the reference time
      * @param withinMs the trailing span
      * @return the retained in-window occurrence count
      */
     public int windowCount(final String key, final long now, final long withinMs) {
         final Ring ring = partitions.get(key);
-        if (ring == null) {
-            return 0;
-        }
-        final long cutoff = now - withinMs;
-        int valid = 0;
-        for (int i = 0; i < ring.count; i++) {
-            final int idx = (ring.head - ring.count + i + ring.stamps.length * 2) % ring.stamps.length;
-            if (ring.stamps[idx] > cutoff) {
-                valid++;
-            }
-        }
-        return valid;
+        return ring == null ? 0 : ring.windowCount(now, withinMs);
     }
 
     /** Returns the number of tracked partitions. */
@@ -146,7 +138,7 @@ public final class WindowTracker {
     }
 
     private void maybeSweep(final long now) {
-        if (++opCounter % SWEEP_EVERY == 0) {
+        if (opCounter.incrementAndGet() % SWEEP_EVERY == 0) {
             evictStale(now, IDLE_MS);
         }
     }

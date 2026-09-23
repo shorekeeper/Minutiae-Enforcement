@@ -40,7 +40,6 @@ import org.synergyst.minutiae.net.*;
 import org.synergyst.minutiae.resolve.SanctionResolver;
 import org.synergyst.minutiae.rule.RuleRegistry;
 import org.synergyst.minutiae.storage.Storage;
-import org.synergyst.minutiae.storage.sqlite.SqliteStorage;
 import org.synergyst.minutiae.notify.NotificationService;
 import org.synergyst.minutiae.notify.NotifyConfig;
 import org.synergyst.minutiae.preference.PreferenceService;
@@ -96,8 +95,8 @@ public final class BootSequence {
         stageLayouts();
         stageFingerprint();
         stageBehaviour();
-        stageMaintenance();
         stageNotify();
+        stageMaintenance();
         stageNetwork();
         stageEnforce();
         stageDispatch();
@@ -116,9 +115,10 @@ public final class BootSequence {
         plugin.saveDefaultConfig();
         final RuntimeConfig config = RuntimeConfig.from(plugin.getConfig());
         services.register(RuntimeConfig.class, config);
-        log.info("config", "storage.driver=%s pool.max=%d rules.file=%s layouts.file=%s",
+        log.info("config", "storage.driver=%s pool.max=%d retention=%b rules.file=%s"
+                        + " layouts.file=%s",
                 config.storage().driver(), config.storage().maxConnections(),
-                config.rulesFile(), config.layoutsFile());
+                config.retention().enabled(), config.rulesFile(), config.layoutsFile());
     }
 
     /** Boots the asynchronous execution scheduler. */
@@ -137,16 +137,16 @@ public final class BootSequence {
                 plugin.getConfig().getInt("messages.reason.abbreviate", 32)));
     }
 
-    /** Validates the storage driver selection and boots the backend. */
+    /** Resolves the dialect and boots the relational backend. */
     private void stageStorage() throws Exception {
         stage(BootStage.STORAGE);
         final RuntimeConfig config = config();
-        if (!"SQLITE".equals(config.storage().driver())) {
-            throw new IllegalStateException("unsupported storage driver: " + config.storage().driver());
-        }
-        services.bootComponent(Storage.class, new SqliteStorage(
-                log, config.storage(), services.get(AsyncScheduler.class),
-                plugin.getDataFolder().toPath()));
+        final org.synergyst.minutiae.storage.sql.SqlDialect dialect =
+                org.synergyst.minutiae.storage.sql.SqlDialect.of(config.storage().driver());
+        services.bootComponent(Storage.class,
+                new org.synergyst.minutiae.storage.sql.SqlStorage(
+                        log, config.storage(), dialect, services.get(AsyncScheduler.class),
+                        plugin.getDataFolder().toPath()));
     }
 
     /** Boots the rule registry and reconciles the persisted rule cache. */
@@ -241,9 +241,11 @@ public final class BootSequence {
     private void stageMaintenance() throws Exception {
         stage(BootStage.MAINTENANCE);
         services.bootComponent(MaintenanceService.class, new MaintenanceService(
-                log, plugin, services.get(SessionRegistry.class),
+                log, plugin, services.get(Storage.class),
+                services.get(SessionRegistry.class),
                 services.get(BehaviourManager.class), services.get(BehaviourEffects.class),
-                services.get(org.synergyst.minutiae.fingerprint.FingerprintEngine.class),
+                services.get(FingerprintEngine.class),
+                config().retention(),
                 plugin.getConfig().getLong("maintenance.interval", 30L),
                 plugin.getConfig().getLong("maintenance.session-grace", 300L),
                 plugin.getConfig().getLong("maintenance.frequency-refresh", 600L)));
@@ -288,8 +290,8 @@ public final class BootSequence {
     }
 
 
-    /** Publishes the resolver and executor and registers the access guard. */
-    private void stageEnforce() {
+    /** Publishes the resolver, executor, and name resolver, and registers the access guard. */
+    private void stageEnforce() throws Exception {
         stage(BootStage.ENFORCE);
         services.register(SanctionResolver.class, new SanctionResolver(
                 services.get(AnnotationRegistry.class), services.get(LayoutRegistry.class),
@@ -298,6 +300,14 @@ public final class BootSequence {
         final PreferenceService preferences = services.register(PreferenceService.class,
                 new PreferenceService(log, services.get(Storage.class)));
         pm().registerEvents(preferences, plugin);
+
+        // The name resolver serves every subsequent display path; it is booted
+        // here so that the lift path and the command trees resolve names through
+        // one cache rather than through the platform's offline-player lookup.
+        final org.synergyst.minutiae.name.NameService names =
+                services.bootComponent(org.synergyst.minutiae.name.NameService.class,
+                        new org.synergyst.minutiae.name.NameService(log, services.get(Storage.class)));
+        pm().registerEvents(names, plugin);
 
         final BroadcastConfig broadcast = BroadcastConfig.from(
                 plugin.getConfig().getConfigurationSection("broadcast"));
@@ -358,7 +368,7 @@ public final class BootSequence {
                 log, services.get(Storage.class), services.get(MessageService.class),
                 services.get(BehaviourManager.class), services.get(BehaviourEffects.class),
                 broadcast, ranks, services.get(NetworkBus.class),
-                services.get(NotificationService.class), plugin));
+                services.get(NotificationService.class), names, plugin));
 
         pm().registerEvents(new AccessListener(
                 log, services.get(Storage.class), services.get(MessageService.class)), plugin);
@@ -391,14 +401,21 @@ public final class BootSequence {
         final DispatchEngine engine = services.register(DispatchEngine.class, new DispatchEngine(
                 log, services.get(AlamService.class).armedRules(),
                 services.get(SanctionResolver.class), services.get(SanctionExecutor.class),
-                services.get(MessageService.class), services.get(Storage.class),
-                safety, env, () -> plugin.getServer().getConsoleSender()));
+                services.get(MessageService.class), services.get(NotificationService.class),
+                services.get(Storage.class), safety, env,
+                () -> plugin.getServer().getConsoleSender()));
+
+        // The fingerprint service predates the engine in boot order; it publishes
+        // assessments through a sink installed here.
+        services.get(FingerprintService.class).evasionSink(engine::handle);
 
         pm().registerEvents(new ChatEventListener(engine), plugin);
         pm().registerEvents(new BreakEventListener(engine), plugin);
         pm().registerEvents(new LoginEventListener(engine), plugin);
-        log.info("dispatch", "engine online: %d rule(s) armed, armed=%b throttle=%d/min",
-                engine.ruleCount(), safety.armedGlobally(), safety.throttlePerMin());
+        log.info("dispatch", "engine online: %d rule(s) armed, armed=%b throttle=%d/min"
+                        + " cooldown=%dms",
+                engine.ruleCount(), safety.armedGlobally(), safety.throttlePerMin(),
+                safety.cooldownMs());
     }
 
     /** Assembles the Hive projection and starts the web panel transport. */
@@ -407,13 +424,12 @@ public final class BootSequence {
         final WebConfig webConfig = WebConfig.from(plugin.getConfig().getConfigurationSection("web"));
 
         final org.synergyst.minutiae.name.NameService names =
-                services.bootComponent(org.synergyst.minutiae.name.NameService.class,
-                        new org.synergyst.minutiae.name.NameService(log, services.get(Storage.class)));
-        pm().registerEvents(names, plugin);
+                services.get(org.synergyst.minutiae.name.NameService.class);
 
         final HiveProviders providers = new HiveProviders(
                 services.get(Storage.class), services.get(RuleRegistry.class),
-                services.get(FingerprintService.class), names, plugin,
+                services.get(FingerprintService.class), names,
+                services.get(DispatchEngine.class), plugin,
                 System.currentTimeMillis());
 
         final Hive hive = services.bootComponent(Hive.class, new Hive(log, providers));
@@ -457,13 +473,18 @@ public final class BootSequence {
                         services.get(Storage.class), services.get(RuleRegistry.class),
                         services.get(LayoutRegistry.class), services.get(AnnotationRegistry.class),
                         services.get(FingerprintService.class), services.get(MessageService.class),
-                        services.get(PreferenceService.class), reloads, plugin).tree(),
+                        services.get(PreferenceService.class), config().retention(),
+                        services.get(org.synergyst.minutiae.name.NameService.class),
+                        reloads, plugin).tree(),
                 "Minutiae Enforcement diagnostics");
         dispatcher.register(new EnforceCommand(
                         services.get(SanctionResolver.class), services.get(SanctionExecutor.class),
                         services.get(SanctionLift.class), services.get(Storage.class),
                         services.get(LayoutRegistry.class), services.get(AnnotationRegistry.class),
-                        services.get(MessageService.class), specCompleter, recents).tree(),
+                        services.get(MessageService.class),
+                        services.get(NotificationService.class),
+                        services.get(org.synergyst.minutiae.name.NameService.class),
+                        specCompleter, recents).tree(),
                 "Minutiae Enforcement sanction issuance");
         dispatcher.register(new AppealCommand(
                         services.get(Storage.class), services.get(MessageService.class),

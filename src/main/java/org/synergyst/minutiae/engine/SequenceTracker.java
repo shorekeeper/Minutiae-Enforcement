@@ -3,29 +3,34 @@ package org.synergyst.minutiae.engine;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Partial-match tracker for ordered event sequences, keyed by an opaque
  * partition string.
  *
- * <p>Each partition holds a single running partial match: the index of the
- * next expected step and the timestamp at which the current partial began. An
+ * <p>Each partition holds a single running partial match: the index of the next
+ * expected step and the timestamp at which the current partial began. An
  * incoming event that matches the expected step and falls within the span of
  * the partial advances the match; reaching the final step fires the sequence
- * and resets the partition. When the expected step is not the first and the
- * partial has aged beyond the span, the partial is discarded before matching,
- * so a stale partial never fires. An event that does not advance the expected
- * step but matches the first step restarts the partial, so overlapping
- * sequences re-anchor rather than stall.
+ * and resets the partition. A partial that has aged beyond the span is
+ * discarded before matching, so a stale partial never fires. An event that does
+ * not advance the expected step but matches the first step restarts the
+ * partial.
  *
- * <p>Step matching is supplied by the caller through {@link StepMatcher},
- * decoupling the tracker from any event or guard representation. A matcher
- * must not throw; a matcher that would fail must report a non-match.
+ * <p>Step matching is supplied by the caller through {@link StepMatcher}. A
+ * matcher must not throw; a matcher that would fail must report a non-match.
+ * The matcher is invoked while the partition monitor is held, so a matcher must
+ * not acquire further locks.
  *
- * <p>Idle partitions are reclaimed by an amortised sweep triggered
- * periodically from within {@link #advance}, requiring no external scheduler.
- * The backing partition map is concurrent; per-partition state is confined to
- * the single dispatch path that advances it.
+ * <p>Partitions are held in a concurrent map and each progress record guards
+ * its own state under its monitor. Advances arrive from the server main thread
+ * and from the asynchronous chat thread concurrently; a sequence rule indexed
+ * under two event kinds is advanced from both.
+ *
+ * <p>{@link #advance} returns the observed transition alongside the firing
+ * verdict, so the caller synchronises its own per-partition state without a
+ * second, racy read of the step index.
  */
 public final class SequenceTracker {
 
@@ -46,16 +51,66 @@ public final class SequenceTracker {
         boolean matches(int stepIndex, EventFacts facts);
     }
 
+    /** Observed effect of one advance attempt. */
+    public enum Transition {
+
+        /** The event did not participate in the partial match. */
+        IDLE,
+
+        /** The event advanced the partial match by one step. */
+        ADVANCED,
+
+        /** The event re-anchored the partial match at the first step. */
+        RESTARTED,
+
+        /** The event completed the sequence; the partition was reset. */
+        COMPLETED
+    }
+
     private static final int SWEEP_EVERY = 1024;
     private static final long IDLE_MS = 3_600_000L;
 
     private static final class Progress {
-        int step;
-        long start;
+
+        private int step;
+        private long start;
+
+        synchronized Transition advance(final int stepCount, final long withinMs,
+                                        final EventFacts facts, final StepMatcher matcher,
+                                        final long now) {
+            if (step > 0 && now - start > withinMs) {
+                step = 0;
+            }
+            if (matcher.matches(step, facts)) {
+                if (step == 0) {
+                    start = now;
+                }
+                step++;
+                if (step == stepCount) {
+                    step = 0;
+                    return Transition.COMPLETED;
+                }
+                return Transition.ADVANCED;
+            }
+            if (step > 0 && matcher.matches(0, facts)) {
+                start = now;
+                step = 1;
+                return Transition.RESTARTED;
+            }
+            return Transition.IDLE;
+        }
+
+        synchronized int step() {
+            return step;
+        }
+
+        synchronized boolean idle(final long horizon) {
+            return step == 0 || start < horizon;
+        }
     }
 
     private final Map<String, Progress> partitions = new ConcurrentHashMap<>(64);
-    private int opCounter;
+    private final AtomicInteger opCounter = new AtomicInteger();
 
     /**
      * Advances the partial match for a partition against an incoming event.
@@ -66,35 +121,13 @@ public final class SequenceTracker {
      * @param facts     the incoming event facts
      * @param matcher   the step matcher
      * @param now       the event timestamp in epoch milliseconds
-     * @return {@code true} when the event completes the sequence, in which
-     *         case the partition is reset
+     * @return the observed transition
      */
-    public boolean advance(final String key, final int stepCount, final long withinMs,
-                           final EventFacts facts, final StepMatcher matcher, final long now) {
+    public Transition advance(final String key, final int stepCount, final long withinMs,
+                              final EventFacts facts, final StepMatcher matcher, final long now) {
         maybeSweep(now);
-        final Progress p = partitions.computeIfAbsent(key, k -> new Progress());
-
-        if (p.step > 0 && now - p.start > withinMs) {
-            p.step = 0;
-        }
-
-        if (matcher.matches(p.step, facts)) {
-            if (p.step == 0) {
-                p.start = now;
-            }
-            p.step++;
-            if (p.step == stepCount) {
-                p.step = 0;
-                return true;
-            }
-            return false;
-        }
-
-        if (p.step > 0 && matcher.matches(0, facts)) {
-            p.start = now;
-            p.step = 1;
-        }
-        return false;
+        return partitions.computeIfAbsent(key, k -> new Progress())
+                .advance(stepCount, withinMs, facts, matcher, now);
     }
 
     /**
@@ -109,8 +142,7 @@ public final class SequenceTracker {
         int evicted = 0;
         final Iterator<Map.Entry<String, Progress>> it = partitions.entrySet().iterator();
         while (it.hasNext()) {
-            final Progress p = it.next().getValue();
-            if (p.step == 0 || p.start < horizon) {
+            if (it.next().getValue().idle(horizon)) {
                 it.remove();
                 evicted++;
             }
@@ -131,11 +163,11 @@ public final class SequenceTracker {
      */
     public int stepOf(final String key) {
         final Progress p = partitions.get(key);
-        return p == null ? 0 : p.step;
+        return p == null ? 0 : p.step();
     }
 
     private void maybeSweep(final long now) {
-        if (++opCounter % SWEEP_EVERY == 0) {
+        if (opCounter.incrementAndGet() % SWEEP_EVERY == 0) {
             evictStale(now, IDLE_MS);
         }
     }

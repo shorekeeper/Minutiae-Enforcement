@@ -1,3 +1,8 @@
+// Reference unit exercising the language surface. Copy into the alam
+// directory of the plugin data folder to arm; libraries belong in a
+// subdirectory and are reached through import.
+
+const Int FLOOD_LENGTH = 120;
 
 template<Measure M, Duration D>
 where {
@@ -9,11 +14,16 @@ verdict ladder = (e) -> Sanction {
     .measure     = M,
     .duration    = Duration::Fixed(D),
     .escalation  = Escalation::None,
-    .annotations = { Annotation::Notify("staff") },
+    .annotations = {
+        Annotation::Notify("staff"),
+        Annotation::Reason(concat("chat flood, length ", text(e.length))),
+    },
     .attribution = Attribution::System,
     .dry_run     = DryRun::InheritSafety,
 };
 
+// A duration in the range collapses to the primary body with D as written;
+// anything longer is a permanent custody irrespective of D.
 template<> verdict ladder<Measure::CUSTODY, _> = (e) -> Sanction {
     .target      = e.subject,
     .cite        = { P.2.1 },
@@ -32,9 +42,14 @@ rule<Chat> mute_flood {
             .within   = 30s,
             .group_by = GroupBy::Subject,
         };
-        guard = (e) -> e.length > 120 && precedent(e.subject, P.2.1) >= 1;
+        guard = (e) -> e.length > FLOOD_LENGTH && prior >= 1
+            where { prior = precedent(e.subject, P.2.1) };
     }
-    => verdict = ladder<Measure::MUTE, 3h>;
+    => verdict = (e) -> select {
+        e.length > 4 * FLOOD_LENGTH => ladder<Measure::CUSTODY, 1d>(e),
+        e.length > 2 * FLOOD_LENGTH => ladder<Measure::MUTE, 6h>(e),
+        otherwise                   => ladder<Measure::MUTE, 1h>(e),
+    };
 }
 
 automaton chat_watch {

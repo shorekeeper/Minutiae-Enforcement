@@ -7,70 +7,62 @@ import java.util.List;
 /**
  * Calibrated probabilistic scorer for candidate identity matches.
  *
- * <p>The model implements the Fellegi–Sunter record-linkage rule, combining
- * the evidence of individually weak signals into a single calibrated posterior
- * probability of shared identity. It is immutable after construction and safe
- * for concurrent scoring; belief updates are effected by publishing a new
- * instance.
+ * <p>The model implements the Fellegi-Sunter record-linkage rule over both
+ * agreements and disagreements, combining the evidence of individually weak
+ * signals into a single calibrated posterior probability of shared identity.
+ * It is immutable after construction and safe for concurrent scoring; belief
+ * updates are effected by publishing a new instance.
  *
  * <h2>Model</h2>
  *
  * <p>For each signal type {@code t} define the match and non-match likelihoods
- * of an agreement, {@code m_t = P(agree_t | M)} and
- * {@code u_t = P(agree_t | U)}. The posterior odds of a match are the prior
- * odds multiplied by the per-type likelihood ratios of the agreeing types; in
- * base-2 logarithms the product becomes a sum of additive weights in bits:
+ * of an agreement, {@code m_t = P(agree_t | M)} and {@code u_t = P(agree_t | U)}.
+ * An observed agreement contributes {@code log2(m_t / u_t)} bits; an observed
+ * disagreement contributes {@code log2((1 - m_t) / (1 - u_t))} bits, which is
+ * negative whenever the value is rarer than the type's reliability. A type on
+ * which the candidate holds no stored value contributes nothing. In base-2
+ * logarithms the posterior odds are a sum:
  * <pre>
- *   S = log2 O(M) + sum over contributing t of log2( m_t / u_t )
+ *   S = log2 O(M) + sum over observations of weight
  *   P(M | evidence) = 1 / (1 + 2^(-S))
  * </pre>
  *
  * <h2>Hierarchical dependence gating</h2>
  *
- * <p>The independence assumption underlying the sum fails structurally for
- * signal types derived from one attribute: a full-address agreement entails
- * the subnet, provider, and reverse-DNS agreements, so their weights describe
- * one observation, not four. The model therefore gates agreements by the
- * dependence families declared on {@link SignalType}: within one family, only
- * the agreement of the most specific rank present contributes weight, and
- * every dominated agreement contributes exactly zero bits. Dominated
- * agreements remain in the explanation with a zero contribution, preserving
- * decomposition transparency. A coarser signal still contributes fully when
- * no more specific signal of its family agrees, which is precisely the case
- * (a changed address within a stable subnet) the coarser type exists for.
+ * <p>The independence assumption fails structurally for signal types derived
+ * from one attribute: a full-address agreement entails the subnet, provider,
+ * and reverse-DNS agreements, and a subnet disagreement entails a full-address
+ * disagreement. Within one dependence family the model therefore admits at most
+ * two facts: the most specific agreement, and the coarsest disagreement that is
+ * more specific than that agreement. Every other observation of the family is
+ * dominated and contributes exactly zero bits while remaining in the
+ * explanation. A family with no agreement admits its coarsest disagreement
+ * only, since the finer disagreements are entailed by it.
  *
  * <h2>Estimation of the non-match likelihood</h2>
  *
- * <p>The coincidental-agreement probability is estimated per value by the
- * inverse-document-frequency estimate {@code u_{t,v} = n_{t,v} / N}, where
- * {@code n_{t,v}} distinct accounts bear value {@code v} out of a corpus of
- * {@code N}. The estimate is clamped to {@code [1/max(N,2), 1 - eps]}.
+ * <p>The coincidental-agreement probability of a value is estimated by the
+ * inverse-document-frequency estimate {@code u = n_v / N}, where {@code n_v}
+ * distinct accounts bear the value out of a corpus of {@code N}, clamped to
+ * {@code [1/max(N,2), 1 - eps]}. For a disagreement the stored value's
+ * frequency is used.
  *
- * <h2>Reliability and conservative shrinkage</h2>
+ * <h2>Reliability, decay, attenuation, bounding</h2>
  *
- * <p>The reliability {@code m_t} is the lower confidence estimate
- * {@code clamp(E[m_t] - z * sd(m_t), eps, 1 - eps)} of a {@link BetaBelief},
- * attenuating types whose reliability is not yet well-established.
- *
- * <h2>Temporal decay</h2>
- *
- * <p>Each agreement weight is scaled by {@code d(a) = exp(-lambda_t * a)} of
- * the observation age {@code a}, with {@code lambda_t = ln 2 / H_t} and
- * {@code H_t} the type's half-life; a half-life of zero disables decay.
- *
- * <h2>Bounding</h2>
- *
- * <p>Each per-signal weight is clamped to
- * {@code [-weightCapBits, weightCapBits]} before decay, so no single
- * agreement can dominate the aggregate.
+ * <p>The reliability {@code m_t} is the lower confidence estimate of a
+ * {@link BetaBelief}. Each weight is clamped to the symmetric cap, scaled by
+ * the type's temporal decay of the observation age, and, when the probe address
+ * is classified as a datacenter or proxy network, every address-family weight
+ * is additionally scaled by the configured attenuation in both directions: a
+ * shared exit node neither confirms nor refutes shared identity.
  *
  * <h2>Complexity</h2>
  *
  * <p>Per-type logarithms, family ordinals, and ranks are precomputed at
- * construction. Scoring performs two linear passes over the agreements (one
- * to resolve family domination, one to accumulate), with one logarithm, one
- * exponential, and a constant number of arithmetic operations per signal, and
- * no allocation on the numeric path beyond the optional explanation list.
+ * construction. Scoring performs two linear passes over the observations with
+ * one logarithm, one exponential, and a constant number of arithmetic
+ * operations per observation, and no allocation on the numeric path beyond the
+ * optional explanation list.
  */
 public final class EvidenceModel {
 
@@ -83,29 +75,37 @@ public final class EvidenceModel {
     private final double shrinkageZ;
     private final double weightCapBits;
     private final double flagThreshold;
+    private final double datacenterAttenuation;
 
     private final BetaBelief[] beliefs;
     private final double[] logMEff;
+    private final double[] logNotMEff;
     private final double[] lambdaPerMillis;
     private final int[] familyOrd;
     private final int[] familyRank;
     private final int familyCount;
+    private final int addressFamily;
+    private final int noneFamily;
 
-    private EvidenceModel(final double priorBits, final double shrinkageZ,
-                          final double weightCapBits, final double flagThreshold,
-                          final BetaBelief[] beliefs, final double[] logMEff,
+    private EvidenceModel(final EvidenceConfig config, final BetaBelief[] beliefs,
+                          final double[] logMEff, final double[] logNotMEff,
                           final double[] lambdaPerMillis, final int[] familyOrd,
-                          final int[] familyRank, final int familyCount) {
-        this.priorBits = priorBits;
-        this.shrinkageZ = shrinkageZ;
-        this.weightCapBits = weightCapBits;
-        this.flagThreshold = flagThreshold;
+                          final int[] familyRank) {
+        final double pi = config.priorEvasionRate();
+        this.priorBits = log2(pi / (1.0 - pi));
+        this.shrinkageZ = config.shrinkageZ();
+        this.weightCapBits = config.weightCapBits();
+        this.flagThreshold = config.flagThreshold();
+        this.datacenterAttenuation = config.datacenterAttenuation();
         this.beliefs = beliefs;
         this.logMEff = logMEff;
+        this.logNotMEff = logNotMEff;
         this.lambdaPerMillis = lambdaPerMillis;
         this.familyOrd = familyOrd;
         this.familyRank = familyRank;
-        this.familyCount = familyCount;
+        this.familyCount = SignalType.Family.values().length;
+        this.addressFamily = SignalType.Family.ADDRESS.ordinal();
+        this.noneFamily = SignalType.Family.NONE.ordinal();
     }
 
     /**
@@ -123,25 +123,25 @@ public final class EvidenceModel {
             throw new IllegalArgumentException(
                     "belief table length " + beliefs.length + " != type count " + types.length);
         }
-        final double pi = config.priorEvasionRate();
-        final double priorBits = log2(pi / (1.0 - pi));
-
         final BetaBelief[] copy = beliefs.clone();
         final double[] logMEff = new double[types.length];
+        final double[] logNotMEff = new double[types.length];
         final double[] lambda = new double[types.length];
         final int[] famOrd = new int[types.length];
         final int[] famRank = new int[types.length];
         for (int t = 0; t < types.length; t++) {
+            // The conservative estimate attenuates both directions: a lower m
+            // yields a smaller agreement weight and a smaller-magnitude
+            // disagreement weight, so an uncertain type never dominates.
             final double mEff = clamp(copy[t].lowerConfidence(config.shrinkageZ()), M_FLOOR, M_CEIL);
             logMEff[t] = log2(mEff);
+            logNotMEff[t] = log2(1.0d - mEff);
             final long half = types[t].halfLifeMillis();
             lambda[t] = half <= 0L ? 0.0d : LN2 / (double) half;
             famOrd[t] = types[t].family().ordinal();
             famRank[t] = types[t].familyRank();
         }
-        return new EvidenceModel(priorBits, config.shrinkageZ(), config.weightCapBits(),
-                config.flagThreshold(), copy, logMEff, lambda, famOrd, famRank,
-                SignalType.Family.values().length);
+        return new EvidenceModel(config, copy, logMEff, logNotMEff, lambda, famOrd, famRank);
     }
 
     /**
@@ -160,53 +160,69 @@ public final class EvidenceModel {
     }
 
     /**
-     * Scores a candidate pair from its agreeing signals, supplied in
+     * Scores a candidate pair from its observations, supplied in
      * structure-of-arrays form.
      *
-     * <p>The four arrays are parallel and describe {@code count} agreements.
-     * For agreement {@code i}, {@code accountCounts[i]} is the number of
-     * distinct accounts bearing {@code values[i]} of type {@code types[i]},
-     * and {@code observedAt[i]} is the epoch-millisecond time of the stored
-     * observation whose age is measured against {@code now}. Agreements
-     * dominated within their dependence family contribute zero bits and are
-     * retained in the explanation.
+     * <p>The five arrays are parallel and describe {@code count} observations.
+     * For observation {@code i}, {@code agrees[i]} reports whether the probe
+     * value equals the stored value of type {@code types[i]}; {@code values[i]}
+     * is the agreed value or the stored value that disagreed;
+     * {@code accountCounts[i]} is the number of distinct accounts bearing that
+     * value; {@code observedAt[i]} is the epoch-millisecond time of the stored
+     * observation.
      *
-     * @param count          number of agreements described by the arrays
-     * @param types          signal type codes
-     * @param values         signal values, for explanation
-     * @param accountCounts  per-value distinct-account counts
-     * @param observedAt     per-observation timestamps in epoch milliseconds
-     * @param totalAccounts  corpus size {@code N}
-     * @param now            scoring time in epoch milliseconds
-     * @param explain        whether to populate the contribution list
+     * @param count         number of observations described by the arrays
+     * @param types         signal type codes
+     * @param values        signal values
+     * @param agrees        agreement flags
+     * @param accountCounts per-value distinct-account counts
+     * @param observedAt    per-observation timestamps in epoch milliseconds
+     * @param totalAccounts corpus size {@code N}
+     * @param now           scoring time in epoch milliseconds
+     * @param datacenter    whether the probe address is a datacenter or proxy
+     * @param explain       whether to populate the contribution list
      * @return the calibrated evidence
      */
     public MatchEvidence score(final int count, final int[] types, final String[] values,
-                               final long[] accountCounts, final long[] observedAt,
-                               final long totalAccounts, final long now, final boolean explain) {
+                               final boolean[] agrees, final long[] accountCounts,
+                               final long[] observedAt, final long totalAccounts,
+                               final long now, final boolean datacenter, final boolean explain) {
         final double n = Math.max((double) totalAccounts, 2.0);
         final double uFloor = 1.0 / n;
         final double uCeil = 1.0 - 1.0e-9;
 
-        // Pass one: the most specific agreeing rank per dependence family.
-        final int[] bestRank = new int[familyCount];
-        Arrays.fill(bestRank, Integer.MAX_VALUE);
-        final int noneOrd = SignalType.Family.NONE.ordinal();
+        // Pass one: per family, the most specific agreeing rank and, among
+        // disagreements more specific than it, the coarsest rank.
+        final int[] bestAgree = new int[familyCount];
+        final int[] coarsestDisagree = new int[familyCount];
+        Arrays.fill(bestAgree, Integer.MAX_VALUE);
+        Arrays.fill(coarsestDisagree, -1);
         for (int i = 0; i < count; i++) {
             final int fam = familyOrd[types[i]];
-            if (fam != noneOrd && familyRank[types[i]] < bestRank[fam]) {
-                bestRank[fam] = familyRank[types[i]];
+            if (fam != noneFamily && agrees[i] && familyRank[types[i]] < bestAgree[fam]) {
+                bestAgree[fam] = familyRank[types[i]];
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            final int fam = familyOrd[types[i]];
+            if (fam == noneFamily || agrees[i]) {
+                continue;
+            }
+            final int rank = familyRank[types[i]];
+            if (rank < bestAgree[fam] && rank > coarsestDisagree[fam]) {
+                coarsestDisagree[fam] = rank;
             }
         }
 
         double s = priorBits;
-        final List<EvidenceContribution> contribs =
-                explain ? new ArrayList<>(count) : null;
+        final List<EvidenceContribution> contribs = explain ? new ArrayList<>(count) : null;
 
         for (int i = 0; i < count; i++) {
             final int t = types[i];
             final int fam = familyOrd[t];
-            final boolean dominated = fam != noneOrd && familyRank[t] > bestRank[fam];
+            final int rank = familyRank[t];
+            final boolean admitted = fam == noneFamily
+                    || (agrees[i] ? rank == bestAgree[fam] : rank == coarsestDisagree[fam]);
 
             final double bearers = accountCounts[i] <= 0L ? 1.0 : (double) accountCounts[i];
             final double u = clamp(bearers / n, uFloor, uCeil);
@@ -216,18 +232,23 @@ public final class EvidenceModel {
             final double decay = lambda == 0.0d ? 1.0d : Math.exp(-lambda * (double) age);
 
             double contribution = 0.0d;
-            if (!dominated) {
-                double w = logMEff[t] - log2(u);
+            if (admitted) {
+                double w = agrees[i]
+                        ? logMEff[t] - log2(u)
+                        : logNotMEff[t] - log2(1.0d - u);
                 if (w > weightCapBits) {
                     w = weightCapBits;
                 } else if (w < -weightCapBits) {
                     w = -weightCapBits;
                 }
-                contribution = decay * w;
+                final double attenuation =
+                        datacenter && fam == addressFamily ? datacenterAttenuation : 1.0d;
+                contribution = decay * attenuation * w;
                 s += contribution;
             }
             if (contribs != null) {
-                contribs.add(new EvidenceContribution(t, values[i], contribution, u, age, decay));
+                contribs.add(new EvidenceContribution(t, values[i], agrees[i],
+                        contribution, u, age, decay));
             }
         }
 

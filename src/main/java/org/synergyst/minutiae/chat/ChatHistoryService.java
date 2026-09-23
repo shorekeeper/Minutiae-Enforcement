@@ -52,7 +52,8 @@ public final class ChatHistoryService implements LifecycleComponent, Listener {
     private final ChatCaptureConfig config;
     private final PlainTextComponentSerializer plain = PlainTextComponentSerializer.plainText();
     private final Map<UUID, ChatRing> rings = new ConcurrentHashMap<>(256);
-    private int opCounter;
+    private final java.util.concurrent.atomic.AtomicInteger opCounter =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     public ChatHistoryService(final KernelLogger log,
                               final Storage storage,
@@ -199,7 +200,7 @@ public final class ChatHistoryService implements LifecycleComponent, Listener {
     }
 
     private void maybeSweep(final long now) {
-        if (++opCounter % SWEEP_EVERY != 0) {
+        if (opCounter.incrementAndGet() % SWEEP_EVERY != 0) {
             return;
         }
         final long horizon = now - config.graceMillis();

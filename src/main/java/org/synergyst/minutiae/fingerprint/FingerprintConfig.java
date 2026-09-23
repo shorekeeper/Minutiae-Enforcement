@@ -7,15 +7,20 @@ import org.synergyst.minutiae.log.KernelLogger;
  * Immutable fingerprint subsystem configuration.
  *
  * <p>Weights are held in an array indexed by {@link SignalType#code()} for
- * constant-time lookup during capture, avoiding a map indirection on the hot
- * path. A weight absent from configuration falls back to the type's declared
- * default; a negative configured weight is rejected.
+ * constant-time lookup during capture. A weight absent from configuration falls
+ * back to the type's declared default; a negative configured weight is rejected.
  *
- * @param enabled   master switch for capture and scoring
- * @param threshold aggregate weight at or above which a login is flagged
- * @param weights   scoring weights indexed by signal type code
+ * <p>The assessment timeout bounds the time a connecting login waits for its
+ * evasion assessment. The assessment joins storage queries on the asynchronous
+ * pre-login thread, which is the accepted pattern for that event, but the join
+ * is bounded so that a slow backend degrades to an unscored login rather than a
+ * stalled one.
+ *
+ * @param enabled         master switch for capture and scoring
+ * @param weights         capture weights indexed by signal type code
+ * @param assessTimeoutMs upper bound on the pre-login assessment, in millis
  */
-public record FingerprintConfig(boolean enabled, double threshold, double[] weights) {
+public record FingerprintConfig(boolean enabled, double[] weights, long assessTimeoutMs) {
 
     /**
      * Materialises configuration from a section, applying defaults for absent
@@ -27,7 +32,8 @@ public record FingerprintConfig(boolean enabled, double threshold, double[] weig
      */
     public static FingerprintConfig from(final ConfigurationSection section, final KernelLogger log) {
         final boolean enabled = section == null || section.getBoolean("enabled", true);
-        final double threshold = section == null ? 0.7d : section.getDouble("threshold", 0.7d);
+        final long timeout = section == null ? 1_500L
+                : Math.max(100L, Math.min(10_000L, section.getLong("assess-timeout-ms", 1_500L)));
 
         final SignalType[] types = SignalType.values();
         final double[] weights = new double[types.length];
@@ -47,6 +53,6 @@ public record FingerprintConfig(boolean enabled, double threshold, double[] weig
             }
             weights[type.code()] = value;
         }
-        return new FingerprintConfig(enabled, threshold, weights);
+        return new FingerprintConfig(enabled, weights, timeout);
     }
 }

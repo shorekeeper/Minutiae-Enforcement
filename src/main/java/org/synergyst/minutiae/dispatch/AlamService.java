@@ -2,6 +2,7 @@ package org.synergyst.minutiae.dispatch;
 
 import org.synergyst.minutiae.lang.diag.Diagnostic;
 import org.synergyst.minutiae.lang.diag.Severity;
+import org.synergyst.minutiae.lang.plan.Imports;
 import org.synergyst.minutiae.lang.plan.Planner;
 import org.synergyst.minutiae.lang.plan.RulePlan;
 import org.synergyst.minutiae.lang.plan.UnitPlan;
@@ -24,10 +25,12 @@ import java.util.Set;
 /**
  * Loader and publisher of compiled definition units.
  *
- * <p>On boot the service scans the {@code mtx} subdirectory of the plugin
- * data folder for {@code *.mtx} sources and plans each through the full
- * pipeline: lexing, parsing, elaboration, compile-time evaluation,
- * verification against the rule registry, and lowering. Every diagnostic is
+ * <p>On boot the service scans the top level of the {@code alam} directory of
+ * the plugin data folder for {@code *.alam} sources and plans each through the
+ * full pipeline: lexing, parsing, import resolution, elaboration, compile-time
+ * evaluation, verification against the rule registry, and lowering. Sources in
+ * subdirectories are not planned as units; they are reachable only through an
+ * {@code import} and serve as libraries. Every diagnostic is
  * logged with its source, position, and stable code. A source that fails any
  * phase is rejected whole - the planner never yields a partial plan - while
  * sibling sources load normally.
@@ -87,6 +90,23 @@ public final class AlamService implements LifecycleComponent {
         // Deterministic load order fixes layout-key ownership across units.
         Arrays.sort(files, (a, b) -> a.getName().compareTo(b.getName()));
 
+        // Imports resolve relative to the definitions directory and are confined
+        // to it; the planner has already rejected paths that could escape, so the
+        // normalised-prefix check here is defence in depth.
+        final java.nio.file.Path base = dir.toPath().toAbsolutePath().normalize();
+        final Imports.Loader loader = path -> {
+            final java.nio.file.Path target = base.resolve(path).normalize();
+            if (!target.startsWith(base) || !java.nio.file.Files.isRegularFile(target)) {
+                return null;
+            }
+            try {
+                return Files.readString(target);
+            } catch (final IOException e) {
+                log.warn("alam", "import '%s' unreadable: %s", path, e.getMessage());
+                return null;
+            }
+        };
+
         final List<UnitPlan> accepted = new ArrayList<>(files.length);
         final List<LayoutDefinition> layouts = new ArrayList<>();
         final Set<String> layoutKeys = new HashSet<>();
@@ -102,7 +122,7 @@ public final class AlamService implements LifecycleComponent {
                 rejected++;
                 continue;
             }
-            final Planner.Result result = Planner.plan(file.getName(), source, rules::exists);
+            final Planner.Result result = Planner.plan(file.getName(), source, rules::exists, loader);
             for (final Diagnostic d : result.diagnostics()) {
                 if (d.severity() == Severity.ERROR) {
                     log.error("alam", "%s: %s", file.getName(), d.render());

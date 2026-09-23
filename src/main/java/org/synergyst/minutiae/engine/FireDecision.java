@@ -20,6 +20,9 @@ public enum FireDecision {
     /** The recurrence window has not yet accrued enough occurrences to fire. */
     WINDOW_WAIT,
 
-    /** The automaton is self-muted after a prior throttle breach. */
-    MUTED
+    /**
+     * The owning automaton's breaker is open after a prior throttle breach. The
+     * breaker closes when its cooldown lapses, or on an explicit rearm.
+     */
+    TRIPPED
 }

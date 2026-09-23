@@ -1,5 +1,6 @@
 package org.synergyst.minutiae.execute;
 
+import com.destroystokyo.paper.profile.PlayerProfile;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -27,6 +28,7 @@ import org.synergyst.minutiae.resolve.ResolvedSanction;
 import org.synergyst.minutiae.storage.*;
 import org.synergyst.minutiae.time.DurationSpec;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -35,26 +37,41 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Applies resolved sanctions: routes amend and joinder requests, consults
- * precedent (rule-scoped or joinder-chain-scoped), evaluates the warn-first
- * gate, computes probation-aware escalation, persists the record, captures
- * fingerprint signals, activates lapsed stays, applies the enforcement
- * mechanism, reports, announces, and dispatches notifications.
+ * Applies resolved sanctions: resolves the target account, routes amend and
+ * joinder requests, consults precedent (rule-scoped or joinder-chain-scoped),
+ * evaluates the warn-first gate, computes probation-aware escalation, persists
+ * the record, captures fingerprint signals, activates lapsed stays, applies the
+ * enforcement mechanism, reports, announces, propagates across the network, and
+ * dispatches notifications.
  *
- * <p>All persistence occurs on the asynchronous scheduler; player-facing effects
- * and reporting are marshalled to the server main thread.
+ * <h2>Target resolution</h2>
+ * <p>The target token is resolved to an account without any blocking call on
+ * the server main thread. The main-thread fast path consults the online set and
+ * the platform's offline-player cache. On a miss the resolution moves to the
+ * asynchronous scheduler, which queries the username history and, only as a
+ * last resort, the platform's authoritative resolver, whose remote lookup would
+ * otherwise stall the tick.
  *
- * <p>Localisation posture: every measure shown to a player or staff member is
- * rendered through the rich {@code measure} argument, so broadcasts and
- * notifications display each recipient's localised measure name rather than
- * the enum constant. Persisted fields (the recorded reason fallback, the
- * annotation display string, audit detail) retain canonical raw forms, since a
- * stored string cannot be re-localised per viewer after the fact.
+ * <h2>Threading</h2>
+ * <p>Rank attribution is resolved on the calling thread, before any hand-off,
+ * because it inspects live permissions for player issuers. All persistence
+ * occurs on the asynchronous scheduler; player-facing effects and reporting are
+ * marshalled to the server main thread.
+ *
+ * <h2>Localisation</h2>
+ * <p>Every measure shown to a player or staff member is rendered through the
+ * rich {@code measure} argument, so broadcasts and notifications display each
+ * recipient's localised measure name. Persisted fields retain canonical raw
+ * forms, since a stored string cannot be re-localised per viewer.
  */
 public final class SanctionExecutor {
 
     private static final DateTimeFormatter WHEN =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
+
+    /** A resolved target account and its display name. */
+    private record TargetRef(UUID uuid, String name) {
+    }
 
     private final KernelLogger log;
     private final Storage storage;
@@ -111,34 +128,168 @@ public final class SanctionExecutor {
     }
 
     /**
-     * Executes a resolved sanction on behalf of an issuer, routing amend and
-     * joinder requests before falling through to fresh issuance.
+     * Receiver of the terminal outcome of one issuance attempt.
+     *
+     * <p>The executor knows nothing of what caused an issuance, so an
+     * originating subsystem supplies an observer to correlate the outcome with
+     * its own record. Exactly one method is invoked per attempt. Both are
+     * invoked on the server main thread.
+     */
+    public interface IssueObserver {
+
+        /** The inert observer, used by callers with nothing to correlate. */
+        IssueObserver NONE = new IssueObserver() {
+            @Override
+            public void onIssued(final long banId, final boolean dryRun) {
+            }
+
+            @Override
+            public void onRejected(final String reason) {
+            }
+        };
+
+        /**
+         * A sanction was resolved and, unless dry-run, persisted and applied.
+         *
+         * @param banId  the persisted identifier, or {@code -1} for a dry run
+         * @param dryRun whether the attempt applied no effect
+         */
+        void onIssued(long banId, boolean dryRun);
+
+        /**
+         * The attempt did not produce a sanction.
+         *
+         * @param reason a concise diagnostic
+         */
+        void onRejected(String reason);
+    }
+
+    /**
+     * Executes a resolved sanction on behalf of an issuer.
      *
      * @param r      the resolved sanction
      * @param issuer the command sender
      */
     public void execute(final ResolvedSanction r, final CommandSender issuer) {
+        execute(r, issuer, IssueObserver.NONE);
+    }
+
+    /**
+     * Executes a resolved sanction on behalf of an issuer, reporting the terminal
+     * outcome to an observer.
+     *
+     * @param r        the resolved sanction
+     * @param issuer   the command sender
+     * @param observer receives the outcome
+     */
+    public void execute(final ResolvedSanction r, final CommandSender issuer,
+                        final IssueObserver observer) {
         if (r.amendId() != 0L) {
             amend(r, issuer);
             return;
         }
-        if (r.weaveParent() != 0L) {
-            storage.findSanction(r.weaveParent()).whenComplete((parent, err) -> {
-                if (err != null) {
-                    runMain(() -> messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
-                            Arg.s("error", rootMessage(err))));
+        // Rank attribution inspects live permissions and must be evaluated on the
+        // calling thread, before the asynchronous hand-off below.
+        final String rankId = ranks.resolve(issuer);
+        final String staff = r.attributedStaff() != null ? r.attributedStaff() : issuer.getName();
+
+        resolveTarget(r.target()).whenComplete((target, err) -> {
+            if (err != null) {
+                final String message = rootMessage(err);
+                runMain(() -> {
+                    messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
+                            Arg.s("error", message));
+                    observer.onRejected(message);
+                });
+                return;
+            }
+            if (target == null) {
+                runMain(() -> {
+                    messages.send(issuer, MessageKey.ERROR_UNKNOWN_TARGET,
+                            Arg.s("target", r.target()));
+                    observer.onRejected("unknown target " + r.target());
+                });
+                return;
+            }
+            if (r.weaveParent() == 0L) {
+                dispatch(r, target, issuer, staff, rankId, observer);
+                return;
+            }
+            storage.findSanction(r.weaveParent()).whenComplete((parent, perr) -> {
+                if (perr != null) {
+                    final String message = rootMessage(perr);
+                    runMain(() -> {
+                        messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
+                                Arg.s("error", message));
+                        observer.onRejected(message);
+                    });
                     return;
                 }
                 if (parent == null) {
-                    runMain(() -> messages.send(issuer, MessageKey.ERROR_WEAVE_PARENT_NOT_FOUND,
-                            Arg.n("id", r.weaveParent())));
+                    runMain(() -> {
+                        messages.send(issuer, MessageKey.ERROR_WEAVE_PARENT_NOT_FOUND,
+                                Arg.n("id", r.weaveParent()));
+                        observer.onRejected("weave parent #" + r.weaveParent() + " not found");
+                    });
                     return;
                 }
-                runMain(() -> dispatch(r, issuer));
+                dispatch(r, target, issuer, staff, rankId, observer);
             });
-            return;
+        });
+    }
+
+    // ----------------------------------------------------------------------
+    // Target resolution
+    // ----------------------------------------------------------------------
+
+    /**
+     * Resolves a target token to an account without blocking the main thread.
+     *
+     * @param token the target token
+     * @return a stage yielding the target, or null when no account resolves
+     */
+    private CompletableFuture<TargetRef> resolveTarget(final String token) {
+        if (plugin.getServer().isPrimaryThread()) {
+            final Player online = plugin.getServer().getPlayerExact(token);
+            if (online != null) {
+                return CompletableFuture.completedFuture(
+                        new TargetRef(online.getUniqueId(), online.getName()));
+            }
+            final OfflinePlayer cached = plugin.getServer().getOfflinePlayerIfCached(token);
+            if (cached != null) {
+                return CompletableFuture.completedFuture(new TargetRef(cached.getUniqueId(),
+                        cached.getName() != null ? cached.getName() : token));
+            }
         }
-        dispatch(r, issuer);
+        return storage.resolveUuidByName(token).thenApply(uuid -> {
+            if (uuid != null) {
+                try {
+                    return new TargetRef(UUID.fromString(uuid), token);
+                } catch (final IllegalArgumentException malformed) {
+                    log.warn("enforce", "malformed persisted uuid '%s' for name '%s'", uuid, token);
+                }
+            }
+            if (token.isEmpty() || token.length() > 16) {
+                return null;
+            }
+            if (!plugin.getServer().getOnlineMode()) {
+                // An offline-mode server derives every account identity from the
+                // name as presented, so a never-seen name still denotes exactly
+                // one account: the one that name would receive on first join.
+                return new TargetRef(UUID.nameUUIDFromBytes(
+                        ("OfflinePlayer:" + token).getBytes(StandardCharsets.UTF_8)), token);
+            }
+            // The authoritative resolver performs a remote lookup; this runs on a
+            // scheduler thread and therefore never stalls a tick. A name with no
+            // account yields an incomplete profile and is reported as unknown
+            // rather than fabricated into an account.
+            final PlayerProfile profile = plugin.getServer().createProfile(token);
+            if (!profile.complete(false) || profile.getId() == null) {
+                return null;
+            }
+            return new TargetRef(profile.getId(),
+                    profile.getName() != null ? profile.getName() : token);
+        });
     }
 
     /**
@@ -193,7 +344,8 @@ public final class SanctionExecutor {
         final long now = System.currentTimeMillis();
         storage.findSanction(r.amendId()).thenAccept(view -> {
             if (view == null) {
-                runMain(() -> messages.send(issuer, MessageKey.LIFT_NOT_FOUND, Arg.n("id", r.amendId())));
+                runMain(() -> messages.send(issuer, MessageKey.LIFT_NOT_FOUND,
+                        Arg.n("id", r.amendId())));
                 return;
             }
             final Long newExpires;
@@ -212,7 +364,8 @@ public final class SanctionExecutor {
                             return;
                         }
                         if (!result.found()) {
-                            messages.send(issuer, MessageKey.LIFT_NOT_FOUND, Arg.n("id", r.amendId()));
+                            messages.send(issuer, MessageKey.LIFT_NOT_FOUND,
+                                    Arg.n("id", r.amendId()));
                             return;
                         }
                         reconcileAmend(result, now);
@@ -255,14 +408,10 @@ public final class SanctionExecutor {
     // Fresh issuance
     // ----------------------------------------------------------------------
 
-    private void dispatch(final ResolvedSanction r, final CommandSender issuer) {
-        final OfflinePlayer target = plugin.getServer().getOfflinePlayer(r.target());
-        final UUID uuid = target.getUniqueId();
-        final String staff = r.attributedStaff() != null ? r.attributedStaff() : issuer.getName();
-        // Rank resolution touches live permissions only for player issuers,
-        // which reach this method on the main thread by construction; console
-        // and synthetic senders resolve without any Bukkit call.
-        final String rankId = ranks.resolve(issuer);
+    private void dispatch(final ResolvedSanction r, final TargetRef target,
+                          final CommandSender issuer, final String staff, final String rankId,
+                          final IssueObserver observer) {
+        final UUID uuid = target.uuid();
         final long now = System.currentTimeMillis();
         final long issuedAt = now - (r.backdateFor() != null ? r.backdateFor().millis() : 0L);
 
@@ -288,7 +437,10 @@ public final class SanctionExecutor {
                         behaviourMask, precedent.priorSanctions(), escalated, 0, 0,
                         r.stayFor() != null, !warned && r.suspendFor() != null,
                         warned, precedent.priorWarnings() + 1, r.warnFirst());
-                runMain(() -> renderPreview(issuer, r, preview, issuedAt, staff));
+                runMain(() -> {
+                    renderPreview(issuer, r, target, preview, issuedAt, staff);
+                    observer.onIssued(-1L, true);
+                });
                 return;
             }
 
@@ -306,7 +458,7 @@ public final class SanctionExecutor {
                     issuedAt, expiresAt, staff, renderAnnotations(r), active,
                     measure.name(), stayed ? 1 : 0, stayUntil, r.link(),
                     behaviourMask, r.provisional() ? 1 : 0, decayAt, r.appealable() ? 1 : 0,
-                    r.weaveParent(), probationUntil, r.target(), identity.id(),
+                    r.weaveParent(), probationUntil, target.name(), identity.id(),
                     suspended ? 1 : 0, suspendUntil, expungeAt, reviewAt);
 
             final ExecutionOutcome base = new ExecutionOutcome(-1L, measure, fin, expiresAt,
@@ -323,7 +475,7 @@ public final class SanctionExecutor {
             final TraceBase traceBase = traceBase(r, measure, precedent);
             final long finalMs = fin.permanent() ? -1L : fin.millis();
 
-            storage.recordUsername(uuid.toString(), r.target(), now)
+            storage.recordUsername(uuid.toString(), target.name(), now)
                     .exceptionally(err -> null);
 
             storage.persistSanction(row, r.counts())
@@ -349,51 +501,48 @@ public final class SanctionExecutor {
                     })
                     .whenComplete((outcome, err) -> runMain(() -> {
                         if (err != null) {
+                            final String message = rootMessage(err);
                             messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
-                                    Arg.s("error", rootMessage(err)));
-                            log.error("enforce", err, "sanction execution failed for %s", r.target());
+                                    Arg.s("error", message));
+                            log.error("enforce", err, "sanction execution failed for %s",
+                                    target.name());
+                            observer.onRejected(message);
                             return;
                         }
-                        recentIds.recordSanction(outcome.banId(), uuid); // <- inserted
-                        applyMechanism(target, r, outcome);
-                        if (!outcome.stayed() && !outcome.warned()) {
-                            if (outcome.effectiveMeasure().blocksConnection()
-                                    && !Behaviour.SHADOWED.in(outcome.behaviourMask())) {
-                                network.publishKick(uuid, r.reason() != null
-                                        ? r.reason() : outcome.effectiveMeasure().name());
-                            }
-                            if (outcome.behaviourMask() != 0L) {
-                                network.publishBehaviourSync(uuid);
-                            }
-                        }
+                        recentIds.recordSanction(outcome.banId(), uuid);
+                        applyMechanism(uuid, target.name(), r, outcome);
                         propagate(r, outcome, uuid);
-                        report(issuer, r, outcome, issuedAt, staff);
-                        announce(r, outcome, staff, rankId, issuedAt);
-                        dispatchNotifications(r, outcome, staff, rankId);
+                        report(issuer, r, target, outcome, issuedAt, staff);
+                        announce(r, target, outcome, staff, rankId, issuedAt);
+                        dispatchNotifications(r, target, outcome, staff, rankId);
+                        observer.onIssued(outcome.banId(), false);
                         log.info("enforce", "%s -> %s [%s] rule=%s by=%s id=%d%s%s",
-                                r.target(), outcome.effectiveMeasure(),
+                                target.name(), outcome.effectiveMeasure(),
                                 outcome.finalDuration().format(),
                                 r.rule() != null ? r.rule() : "-", staff, outcome.banId(),
                                 outcome.warned() ? " (warning)" : "",
                                 r.weaveParent() != 0L ? " woven=#" + r.weaveParent() : "");
                     }));
         }).exceptionally(err -> {
-            runMain(() -> messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
-                    Arg.s("error", rootMessage(err))));
+            final String message = rootMessage(err);
+            runMain(() -> {
+                messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED, Arg.s("error", message));
+                observer.onRejected(message);
+            });
             return null;
         });
     }
 
     /**
-     * Publishes the network directives a persisted sanction requires: a
-     * remote kick for a non-shadowed connection-blocking measure, and a
-     * behavioural reconciliation for any behavioural mask. A stayed or
-     * warn-downgraded sanction applied no effect and propagates nothing; the
-     * bus of a standalone deployment absorbs both calls as no-ops.
+     * Publishes the network directives a persisted sanction requires: a remote
+     * kick for a non-shadowed connection-blocking measure, and a behavioural
+     * reconciliation for any behavioural mask. A stayed, suspended, or
+     * warn-downgraded sanction applied no effect and propagates nothing; the bus
+     * of a standalone deployment absorbs both calls as no-ops.
      */
     private void propagate(final ResolvedSanction r, final ExecutionOutcome outcome,
                            final UUID uuid) {
-        if (outcome.stayed() || outcome.warned()) {
+        if (outcome.stayed() || outcome.suspended() || outcome.warned()) {
             return;
         }
         if (outcome.effectiveMeasure().blocksConnection()
@@ -428,16 +577,18 @@ public final class SanctionExecutor {
                         && r.escalation().length > 0;
                 if (escalating) {
                     int index = Math.min(precedent.priorSanctions(), r.escalation().length - 1);
-                    // A recidivism within an active probation window aggravates the
+                    // Recidivism within an active probation window aggravates the
                     // outcome: it advances the ladder by an extra rung, or, in
                     // multiplier mode, scales the selected rung.
                     if (precedent.inProbation() && escalationConfig.probationStep()) {
-                        index = Math.min(precedent.priorSanctions() + 1, r.escalation().length - 1);
+                        index = Math.min(precedent.priorSanctions() + 1,
+                                r.escalation().length - 1);
                     }
                     base = r.escalation()[index];
                     if (precedent.inProbation() && !escalationConfig.probationStep()
                             && !base.permanent()) {
-                        final long scaled = Math.round(base.millis() * escalationConfig.probationMultiplier());
+                        final long scaled = Math.round(
+                                base.millis() * escalationConfig.probationMultiplier());
                         base = new DurationSpec(scaled, false);
                     }
                 } else {
@@ -459,8 +610,8 @@ public final class SanctionExecutor {
         return issuedAt + fin.millis();
     }
 
-    private int activeFlag(final Measure m, final boolean stayed) {
-        if (stayed || m.temporal() == Measure.Temporal.INSTANTANEOUS) {
+    private int activeFlag(final Measure m, final boolean stayed, final boolean suspended) {
+        if (stayed || suspended || m.temporal() == Measure.Temporal.INSTANTANEOUS) {
             return 0;
         }
         return 1;
@@ -490,22 +641,23 @@ public final class SanctionExecutor {
     // Mechanism
     // ----------------------------------------------------------------------
 
-    private void applyMechanism(final OfflinePlayer target, final ResolvedSanction r,
-                                final ExecutionOutcome outcome) {
-        if (outcome.stayed() || outcome.suspended()) { return; }
+    private void applyMechanism(final UUID uuid, final String targetName,
+                                final ResolvedSanction r, final ExecutionOutcome outcome) {
+        if (outcome.stayed() || outcome.suspended()) {
+            return;
+        }
         final Measure measure = outcome.effectiveMeasure();
         final long mask = outcome.behaviourMask();
         final boolean shadowed = Behaviour.SHADOWED.in(mask);
         // The recorded reason keeps the canonical raw fallback, since it is
-        // persisted state; the player-facing fallback is localised per
-        // recipient at the display sites below.
+        // persisted state; the player-facing fallback is localised per recipient.
         final String recordedReason = r.reason() != null ? r.reason() : measure.name();
 
         if (mask != 0L) {
-            behaviourManager.apply(target.getUniqueId(), mask, outcome.expiresAt(), recordedReason);
+            behaviourManager.apply(uuid, mask, outcome.expiresAt(), recordedReason);
         }
 
-        final Player online = target.isOnline() ? target.getPlayer() : null;
+        final Player online = plugin.getServer().getPlayer(uuid);
         switch (measure) {
             case WARN, CENSURE -> {
                 if (online != null) {
@@ -533,9 +685,8 @@ public final class SanctionExecutor {
     }
 
     /**
-     * Resolves the player-facing reason of a sanction: the explicit reason
-     * when present, otherwise the measure's display name in the recipient's
-     * locale.
+     * Resolves the player-facing reason of a sanction: the explicit reason when
+     * present, otherwise the measure's display name in the recipient's locale.
      *
      * @param recipient the player who will see the reason
      * @param r         the resolved sanction
@@ -560,19 +711,13 @@ public final class SanctionExecutor {
     // ----------------------------------------------------------------------
 
     /**
-     * Builds the reason hover-card data for one recipient. The duration field
-     * is localised to the recipient's locale at construction, since the card
-     * data carries plain strings.
-     *
-     * @param to       the recipient
-     * @param r        the resolved sanction
-     * @param o        the execution outcome
-     * @param staff    the attributed staff name
-     * @param issuedAt the issue timestamp
-     * @return the card data
+     * Builds the reason hover-card data for one recipient. The duration field is
+     * localised to the recipient's locale at construction, since the card data
+     * carries plain strings.
      */
     private ReasonData reasonData(final CommandSender to, final ResolvedSanction r,
-                                  final ExecutionOutcome o, final String staff, final long issuedAt) {
+                                  final ExecutionOutcome o, final String staff,
+                                  final long issuedAt) {
         return new ReasonData(
                 r.reason(),
                 o.effectiveMeasure().name(),
@@ -583,17 +728,18 @@ public final class SanctionExecutor {
     }
 
     private void renderPreview(final CommandSender to, final ResolvedSanction r,
-                               final ExecutionOutcome o, final long issuedAt, final String staff) {
+                               final TargetRef target, final ExecutionOutcome o,
+                               final long issuedAt, final String staff) {
         messages.send(to, MessageKey.SANCTION_DRY_RUN);
-        verboseLines(to, r, o, issuedAt, staff);
+        verboseLines(to, r, target, o, issuedAt, staff);
         messages.send(to, MessageKey.SANCTION_DRY_RUN_FOOTER);
     }
 
-    private void report(final CommandSender to, final ResolvedSanction r,
+    private void report(final CommandSender to, final ResolvedSanction r, final TargetRef target,
                         final ExecutionOutcome o, final long issuedAt, final String staff) {
         if (!preferences.isVerbose(to)) {
             messages.send(to, MessageKey.SANCTION_COMPACT,
-                    Arg.s("target", r.target()),
+                    Arg.s("target", target.name()),
                     Arg.measure(o.effectiveMeasure().name()),
                     Arg.duration(o.finalDuration()),
                     Arg.reason(reasonData(to, r, o, staff, issuedAt)));
@@ -606,7 +752,7 @@ public final class SanctionExecutor {
         } else {
             messages.send(to, o.stayed() ? MessageKey.SANCTION_STAYED : MessageKey.SANCTION_APPLIED);
         }
-        verboseLines(to, r, o, issuedAt, staff);
+        verboseLines(to, r, target, o, issuedAt, staff);
         if (o.staysActivated() > 0) {
             messages.send(to, MessageKey.LINE_STAYS_ACTIVATED, Arg.n("count", o.staysActivated()));
         }
@@ -618,8 +764,9 @@ public final class SanctionExecutor {
     }
 
     private void verboseLines(final CommandSender to, final ResolvedSanction r,
-                              final ExecutionOutcome o, final long issuedAt, final String staff) {
-        messages.send(to, MessageKey.LINE_TARGET, Arg.s("target", r.target()));
+                              final TargetRef target, final ExecutionOutcome o,
+                              final long issuedAt, final String staff) {
+        messages.send(to, MessageKey.LINE_TARGET, Arg.s("target", target.name()));
         messages.send(to, MessageKey.LINE_MEASURE, Arg.measure(o.effectiveMeasure().name()));
         messages.send(to, MessageKey.LINE_LAYOUT,
                 Arg.s("layout", r.layoutKey() != null ? "::" + r.layoutKey()
@@ -641,16 +788,20 @@ public final class SanctionExecutor {
         messages.send(to, MessageKey.LINE_FLAGS, Arg.s("flags", flagsLine(to, r)));
     }
 
-    private void announce(final ResolvedSanction r, final ExecutionOutcome o,
-                          final String staff, final String rankId, final long issuedAt) {
-        if (o.stayed() || o.warned() || o.suspended()) { return; }
-        final boolean silent = r.explicit().containsKey("silent") || r.explicit().containsKey("shadow");
+    private void announce(final ResolvedSanction r, final TargetRef target,
+                          final ExecutionOutcome o, final String staff, final String rankId,
+                          final long issuedAt) {
+        if (o.stayed() || o.warned() || o.suspended()) {
+            return;
+        }
+        final boolean silent = r.explicit().containsKey("silent")
+                || r.explicit().containsKey("shadow");
         if (silent || !broadcast.broadcasts(o.effectiveMeasure())) {
             return;
         }
         for (final Player player : plugin.getServer().getOnlinePlayers()) {
             messages.send(player, MessageKey.BROADCAST_SANCTION,
-                    Arg.s("target", r.target()),
+                    Arg.s("target", target.name()),
                     Arg.s("staff", staff),
                     Arg.rank(rankId, "by"),
                     Arg.measure(o.effectiveMeasure().name()),
@@ -659,8 +810,9 @@ public final class SanctionExecutor {
         }
     }
 
-    private void dispatchNotifications(final ResolvedSanction r, final ExecutionOutcome outcome,
-                                       final String staff, final String rankId) {
+    private void dispatchNotifications(final ResolvedSanction r, final TargetRef target,
+                                       final ExecutionOutcome outcome, final String staff,
+                                       final String rankId) {
         if (r.notifyChannels() == null) {
             return;
         }
@@ -668,7 +820,7 @@ public final class SanctionExecutor {
                 Arg.s("staff", staff),
                 Arg.rank(rankId, "by"),
                 Arg.measure(outcome.effectiveMeasure().name()),
-                Arg.s("target", r.target()),
+                Arg.s("target", target.name()),
                 Arg.s("rule", r.rule() != null ? r.rule() : "-"),
                 Arg.duration(outcome.finalDuration()),
                 Arg.s("reason", r.reason() != null ? r.reason() : "-"));
@@ -699,13 +851,9 @@ public final class SanctionExecutor {
     }
 
     /**
-     * Renders the flags line: explicit annotations in their canonical token
-     * form followed by implied annotations, the latter marked through the
-     * localised implied-flag fragment in the recipient's locale.
-     *
-     * @param to the report recipient
-     * @param r  the resolved sanction
-     * @return the flags line, or a dash when no annotation is present
+     * Renders the flags line: explicit annotations in their canonical token form
+     * followed by implied annotations, the latter marked through the localised
+     * implied-flag fragment in the recipient's locale.
      */
     private String flagsLine(final CommandSender to, final ResolvedSanction r) {
         final StringBuilder sb = new StringBuilder(64);
@@ -728,21 +876,13 @@ public final class SanctionExecutor {
         return sb.length() == 0 ? "-" : sb.toString();
     }
 
-    private CompletableFuture<Void> noteStage(final long id, final UUID uuid,
-                                              final String staff, final ResolvedSanction r,
-                                              final long now) {
+    private CompletableFuture<Void> noteStage(final long id, final UUID uuid, final String staff,
+                                              final ResolvedSanction r, final long now) {
         if (r.note() == null || r.note().isBlank()) {
             return CompletableFuture.completedFuture(null);
         }
         return storage.addCaseNote(id, uuid.toString(), staff, r.note(), now)
                 .thenApply(ignored -> null);
-    }
-
-    private int activeFlag(final Measure m, final boolean stayed, final boolean suspended) {
-        if (stayed || suspended || m.temporal() == Measure.Temporal.INSTANTANEOUS) {
-            return 0;
-        }
-        return 1;
     }
 
     private static ExecutionOutcome withId(final ExecutionOutcome base, final long id,

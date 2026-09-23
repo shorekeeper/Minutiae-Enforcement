@@ -46,7 +46,7 @@ public record DurationSpec(long millis, boolean permanent) {
         if (input == null) {
             throw new IllegalArgumentException("duration is null");
         }
-        final String s = input.trim().toLowerCase();
+        final String s = input.trim().toLowerCase(java.util.Locale.ROOT);
         if (s.isEmpty()) {
             throw new IllegalArgumentException("duration is empty");
         }

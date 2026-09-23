@@ -113,21 +113,82 @@ public interface Storage extends LifecycleComponent {
     CompletableFuture<Void> persistSignals(long banId, int[] types, String[] values, double[] weights);
 
     /**
-     * Scores a login probe against signals recorded for active
-     * connection-blocking sanctions.
+     * Deactivates sanctions whose temporal window has elapsed.
      *
-     * <p>The probe arrays are parallel. The operation matches each probe signal
-     * against stored signals of equal type and value, groups matches by owning
-     * sanction, sums the stored weights per group, and returns the
-     * highest-scoring group. Only active, non-stayed, unexpired suspensions and
-     * custodies are considered. An empty probe yields no match.
+     * <p>Three transitions are applied within one transaction: an active
+     * sanction past its expiry becomes inactive; a stayed sanction whose stay
+     * window elapsed without activation is dropped; a suspended sentence whose
+     * recidivism window elapsed without activation is dropped. All three are
+     * idempotent, so concurrent sweeps from several instances sharing one
+     * backend converge without conflict.
      *
-     * @param now    current timestamp in epoch milliseconds
-     * @param types  probe signal type codes
-     * @param values probe signal values, parallel to {@code types}
-     * @return a stage yielding the best match, or null when none is found
+     * @param now current timestamp in epoch milliseconds
+     * @return a stage yielding the transition counts
      */
-    CompletableFuture<EvasionMatch> scoreEvasion(long now, int[] types, String[] values);
+    CompletableFuture<SweepResult> deactivateExpired(long now);
+
+    /**
+     * Removes derived and observational rows older than their configured
+     * horizons.
+     *
+     * <p>Authoritative sanction, appeal, and rule records are never removed. A
+     * horizon of zero disables removal for its table. Each table is processed
+     * independently, so a failure on one table does not prevent the others from
+     * being pruned.
+     *
+     * @param retention the retention configuration
+     * @param now       current timestamp in epoch milliseconds
+     * @return a stage yielding the removed-row counts
+     */
+    CompletableFuture<PruneResult> pruneRetention(RetentionConfig retention, long now);
+
+    /**
+     * Records an address observation for an account, retaining the first-seen
+     * time and incrementing the observation count.
+     *
+     * @param uuid the account UUID string
+     * @param ip   the remote address string
+     * @param now  the observation timestamp in epoch milliseconds
+     * @return a stage completing when the observation is persisted
+     */
+    CompletableFuture<Void> recordAddress(String uuid, String ip, long now);
+
+    /**
+     * Lists an account's address observations, most recently seen first.
+     *
+     * @param uuid  the account UUID string
+     * @param limit maximum rows to return
+     * @return a stage yielding the observations
+     */
+    CompletableFuture<java.util.List<AddressRow>> listAddresses(String uuid, int limit);
+
+    /**
+     * Records one automaton firing.
+     *
+     * @param row the firing row
+     * @return a stage completing when the firing is persisted
+     */
+    CompletableFuture<Void> recordFiring(FiringRow row);
+
+    /**
+     * Returns aggregate firing counters per automaton, most recently active
+     * first.
+     *
+     * @param limit maximum automata to return
+     * @return a stage yielding the counters
+     */
+    CompletableFuture<java.util.List<AutomatonStat>> automatonStats(int limit);
+
+    /**
+     * Lists the recorded firings of an automaton, most recent first.
+     *
+     * @param automaton the automaton name
+     * @param limit     maximum rows to return
+     * @param offset    rows to skip
+     * @return a stage yielding the firings
+     */
+    CompletableFuture<java.util.List<FiringRow>> listFirings(String automaton, int limit,
+                                                             int offset);
 
     /**
      * Resolves the active behavioural constraints for a player.
@@ -607,24 +668,54 @@ public interface Storage extends LifecycleComponent {
     CompletableFuture<Void> saveBelief(int type, double alpha, double beta, long now);
 
     /**
-     * Returns the probe-to-account agreements against active connection-blocking
-     * sanctions.
+     * Returns the candidate stored signals for a probe.
      *
-     * <p>The two arrays are parallel and describe the probe signals: for probe
-     * signal {@code i}, {@code types[i]} and {@code values[i]} together identify a
-     * value to match. The query returns, for each stored signal of an active,
-     * non-stayed, unexpired suspension or custody whose type and value equal a
-     * probe signal, the owning account UUID, the matched type and value, and the
-     * sanction issue time as the observation timestamp. An empty probe yields an
-     * empty result.
+     * <p>The two arrays are parallel and describe the probe signals. A candidate
+     * account is one holding an active, non-stayed, unexpired suspension or
+     * custody whose stored signals agree with the probe on at least one type and
+     * value. The query returns, for every candidate account, every stored signal
+     * of any type present in the probe, whether or not its value agrees, with
+     * the sanction issue time as the observation timestamp. The evidence model
+     * derives agreements and disagreements from this set. An empty probe yields
+     * an empty result.
      *
      * @param types  probe signal type codes
      * @param values probe signal values, parallel to {@code types}
      * @param now    current timestamp in epoch milliseconds for expiry filtering
-     * @return a stage yielding the agreement rows
+     * @return a stage yielding the candidate signal rows
      */
     CompletableFuture<java.util.List<org.synergyst.minutiae.fingerprint.MatchingSignalRow>>
     matchingSignals(int[] types, String[] values, long now);
+
+    /**
+     * Records that two accounts belong to distinct persons, replacing any prior
+     * record of the pair. The caller supplies the pair in canonical order.
+     *
+     * @param uuidA  the lexically smaller account UUID string
+     * @param uuidB  the lexically larger account UUID string
+     * @param author the recording staff name
+     * @param ts     the record timestamp in epoch milliseconds
+     * @return a stage completing when the record is persisted
+     */
+    CompletableFuture<Void> addExemption(String uuidA, String uuidB, String author, long ts);
+
+    /**
+     * Removes a distinct-person record. The caller supplies the pair in
+     * canonical order.
+     *
+     * @param uuidA the lexically smaller account UUID string
+     * @param uuidB the lexically larger account UUID string
+     * @return a stage yielding the number of rows removed (zero or one)
+     */
+    CompletableFuture<Integer> removeExemption(String uuidA, String uuidB);
+
+    /**
+     * Loads distinct-person records.
+     *
+     * @param limit maximum rows to return
+     * @return a stage yielding the records
+     */
+    CompletableFuture<java.util.List<ExemptionRow>> loadExemptions(int limit);
 
     /**
      * Publishes a cross-server directive.

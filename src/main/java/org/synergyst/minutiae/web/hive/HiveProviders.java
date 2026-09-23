@@ -3,6 +3,9 @@ package org.synergyst.minutiae.web.hive;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.synergyst.minutiae.behaviour.Behaviour;
+import org.synergyst.minutiae.dispatch.ArmedRule;
+import org.synergyst.minutiae.dispatch.DispatchEngine;
+import org.synergyst.minutiae.lang.plan.TriggerPlan;
 import org.synergyst.minutiae.fingerprint.FingerprintService;
 import org.synergyst.minutiae.measure.Measure;
 import org.synergyst.minutiae.rule.RuleRegistry;
@@ -15,6 +18,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -55,17 +59,20 @@ public final class HiveProviders {
     private volatile ClusterIndex clusterCache;
 
     private final org.synergyst.minutiae.name.NameService names;
+    private final DispatchEngine dispatch;
 
     public HiveProviders(final Storage storage,
                          final RuleRegistry rules,
                          final FingerprintService fingerprint,
                          final org.synergyst.minutiae.name.NameService names,
+                         final DispatchEngine dispatch,
                          final JavaPlugin plugin,
                          final long startMillis) {
         this.storage = storage;
         this.rules = rules;
         this.fingerprint = fingerprint;
         this.names = names;
+        this.dispatch = dispatch;
         this.plugin = plugin;
         this.startMillis = startMillis;
     }
@@ -465,33 +472,185 @@ public final class HiveProviders {
                     List.of(folder("Automata"), folder("Trail")),
                     List.of(
                             i("SchemaVersion", storage.schemaVersion()),
-                            v("Uptime", HiveFmt.durationMs(System.currentTimeMillis() - startMillis)),
+                            v("Uptime", HiveFmt.durationMs(System.currentTimeMillis()
+                                    - startMillis)),
                             i("SanctionsTotal", st.totalSanctions()),
                             i("SanctionsActive", st.activeSanctions()),
                             i("AppealsPending", st.pendingAppeals()),
-                            i("Rules", st.totalRules()))));
+                            i("Rules", st.totalRules()),
+                            i("ArmedRules", dispatch.ruleCount()))));
         }
-        final String branch = path.seg(1);
+        return switch (path.seg(1)) {
+            case "Automata" -> automata(path);
+            case "Trail" -> trail(path);
+            default -> done(null);
+        };
+    }
 
-        if (branch.equals("Trail")) {
-            return storage.listAudit(null, PAGE, 0).thenApply(rows -> {
-                if (path.depth() == 2) {
-                    final List<HiveChild> kids = new ArrayList<>(rows.size());
-                    for (final AuditRow r : rows) {
-                        kids.add(new HiveChild(String.valueOf(r.id()), r.action() + "  " + r.actor(), false));
-                    }
-                    return new HiveKey(path, "Trail", kids, List.of(i("Entries", rows.size())));
-                }
-                final long aid = num(path.seg(2));
+    private CompletableFuture<HiveKey> trail(final HivePath path) {
+        return storage.listAudit(null, PAGE, 0).thenApply(rows -> {
+            if (path.depth() == 2) {
+                final List<HiveChild> kids = new ArrayList<>(rows.size());
                 for (final AuditRow r : rows) {
-                    if (r.id() == aid) {
-                        return auditKey(path, r);
-                    }
+                    kids.add(new HiveChild(String.valueOf(r.id()),
+                            r.action() + "  " + r.actor(), false));
                 }
-                return null;
+                return new HiveKey(path, "Trail", kids, List.of(i("Entries", rows.size())));
+            }
+            final long aid = num(path.seg(2));
+            for (final AuditRow r : rows) {
+                if (r.id() == aid) {
+                    return auditKey(path, r);
+                }
+            }
+            return null;
+        });
+    }
+
+    /**
+     * Resolves the automaton subtree: the armed automata, their rules, and their
+     * recorded firings. Arming and breaker state are read from the live engine;
+     * counters and firings from the persisted firing log.
+     */
+    private CompletableFuture<HiveKey> automata(final HivePath path) {
+        if (path.depth() == 2) {
+            return storage.automatonStats(PAGE).thenApply(stats -> {
+                final List<HiveChild> kids = new ArrayList<>();
+                for (final String name : dispatch.automata()) {
+                    final boolean armed = dispatch.safety().isArmed(name);
+                    final boolean open = dispatch.isTripped(name);
+                    kids.add(new HiveChild(name, name + (open ? "  [tripped]"
+                            : armed ? "" : "  [dry-run]"), true));
+                }
+                return new HiveKey(path, "Automata", kids, List.of(
+                        i("Automata", kids.size()),
+                        i("ArmedRules", dispatch.ruleCount()),
+                        i("Recorded", stats.size())));
             });
         }
+        final String automaton = path.seg(2);
+        final List<ArmedRule> owned = dispatch.rulesOf(automaton);
+        if (owned.isEmpty()) {
+            return done(null);
+        }
+        if (path.depth() == 3) {
+            return storage.automatonStats(PAGE).thenApply(stats -> {
+                final List<HiveValue> vals = new ArrayList<>(8);
+                vals.add(v("Armed", dispatch.safety().isArmed(automaton) ? "true" : "false"));
+                final long until = dispatch.trippedUntil(automaton);
+                vals.add(v("Breaker", until == 0L ? "closed"
+                        : until == Long.MAX_VALUE ? "open (held)"
+                        : "open (" + HiveFmt.relative(until, System.currentTimeMillis()) + ")"));
+                vals.add(i("Rules", owned.size()));
+                for (final AutomatonStat s : stats) {
+                    if (s.automaton().equals(automaton)) {
+                        vals.add(i("Issued", s.issued()));
+                        vals.add(i("DryRun", s.dryRun()));
+                        vals.add(i("Rejected", s.rejected()));
+                        vals.add(s.lastFired() == 0L ? v("LastFired", "never")
+                                : ts("LastFired", s.lastFired()));
+                        break;
+                    }
+                }
+                return new HiveKey(path, automaton,
+                        List.of(folder("Rules"), folder("Firings")), vals);
+            });
+        }
+        return switch (path.seg(3)) {
+            case "Rules" -> automatonRules(path, automaton, owned);
+            case "Firings" -> automatonFirings(path, automaton);
+            default -> done(null);
+        };
+    }
+
+    private CompletableFuture<HiveKey> automatonRules(final HivePath path, final String automaton,
+                                                      final List<ArmedRule> owned) {
+        if (path.depth() == 4) {
+            final List<HiveChild> kids = new ArrayList<>(owned.size());
+            for (final ArmedRule r : owned) {
+                kids.add(new HiveChild(r.plan().name(),
+                        r.plan().name() + "  on " + r.plan().primaryKind().name(), true));
+            }
+            return done(new HiveKey(path, "Rules", kids, List.of(i("Rules", owned.size()))));
+        }
+        final String name = path.seg(4);
+        for (final ArmedRule r : owned) {
+            if (!r.plan().name().equals(name)) {
+                continue;
+            }
+            final List<HiveValue> vals = new ArrayList<>(5);
+            vals.add(v("Automaton", automaton));
+            vals.add(v("Rule", name));
+            vals.add(v("Events", eventList(r)));
+            vals.add(v("Trigger", triggerOf(r)));
+            vals.add(i("Stages", r.plan().eventKinds().length));
+            return done(new HiveKey(path, name, List.of(), vals));
+        }
         return done(null);
+    }
+
+    private CompletableFuture<HiveKey> automatonFirings(final HivePath path,
+                                                        final String automaton) {
+        return storage.listFirings(automaton, PAGE, 0).thenApply(rows -> {
+            if (path.depth() == 4) {
+                final List<HiveChild> kids = new ArrayList<>(rows.size());
+                for (int n = 0; n < rows.size(); n++) {
+                    final FiringRow f = rows.get(n);
+                    kids.add(new HiveChild(String.valueOf(n),
+                            f.rule() + "  " + f.decision() + "  " + f.event(), false));
+                }
+                return new HiveKey(path, "Firings", kids, List.of(i("Recorded", rows.size())));
+            }
+            final int n = (int) num(path.seg(4));
+            if (n < 0 || n >= rows.size()) {
+                return null;
+            }
+            final FiringRow f = rows.get(n);
+            final List<HiveValue> vals = new ArrayList<>(7);
+            vals.add(v("Rule", f.rule()));
+            vals.add(v("Event", f.event()));
+            vals.add(enun("Decision", f.decision()));
+            vals.add(v("DryRun", f.dryRun() ? "true" : "false"));
+            vals.add(ts("Time", f.ts()));
+            if (f.subject() != null) {
+                vals.add(new HiveValue("Subject", ValueType.LINK, offlineName(f.subject()),
+                        f.subject(), subjectPath(f.subject())));
+            }
+            if (f.banId() != null) {
+                vals.add(v("Sanction", "#" + f.banId()));
+            }
+            return new HiveKey(path, String.valueOf(n), List.of(), vals);
+        });
+    }
+
+    private static String eventList(final ArmedRule rule) {
+        final StringBuilder sb = new StringBuilder(24);
+        for (final org.synergyst.minutiae.engine.EventKind k : rule.plan().eventKinds()) {
+            if (sb.length() > 0) {
+                sb.append(", ");
+            }
+            sb.append(k.name());
+        }
+        return sb.toString();
+    }
+
+    /** Renders a trigger in a compact operator-readable form. */
+    private static String triggerOf(final ArmedRule rule) {
+        return switch (rule.plan().trigger()) {
+            case TriggerPlan.Atomic ignored -> "atomic";
+            case TriggerPlan.Repeated rep -> rep.count() + "x within "
+                    + HiveFmt.durationMs(rep.withinMs()) + " per " + partOf(rep.part());
+            case TriggerPlan.Sequence seq -> seq.steps().length + " steps within "
+                    + HiveFmt.durationMs(seq.withinMs()) + " per " + partOf(seq.part());
+        };
+    }
+
+    private static String partOf(final TriggerPlan.Part part) {
+        return switch (part.kind()) {
+            case SUBJECT -> "subject";
+            case GLOBAL -> "server";
+            case FIELD -> "field:" + part.field();
+        };
     }
 
     private CompletableFuture<HiveKey> transcript(final HivePath path, final long id) {
@@ -781,11 +940,11 @@ public final class HiveProviders {
                     rows.stream().filter(r -> r.uuid().equals(uuidStr)).toList();
             if (mine.isEmpty()) {
                 return new HiveKey(path, "Evidence", List.of(),
-                        List.of(enun("Status", "no stored signal agreement")));
+                        List.of(enun("Status", "no stored signal of a probe type")));
             }
 
             final org.synergyst.minutiae.fingerprint.MatchEvidence ev =
-                    fingerprint.engine().assessAccount(mine, now);
+                    fingerprint.engine().assessAccount(mine, probe, now);
 
             final List<HiveValue> vals = new ArrayList<>(ev.contributions().size() + 3);
             // Header: the posterior probability and the log-odds it decomposes to.
@@ -803,8 +962,9 @@ public final class HiveProviders {
                 final String label = org.synergyst.minutiae.fingerprint.SignalType
                         .fromCode(c.type()).configKey();
                 vals.add(v(label, String.format(java.util.Locale.ROOT,
-                        "%+.3f bits  (u=%.4f, decay=%.2f)  %s",
-                        c.bits(), c.uFrequency(), c.decay(), c.value())));
+                        "%s %+.3f bits  (u=%.4f, decay=%.2f)  %s",
+                        c.agrees() ? "=" : "!=", c.bits(), c.uFrequency(), c.decay(),
+                        c.value())));
             }
             return new HiveKey(path, "Evidence", List.of(), vals);
         });
@@ -937,16 +1097,9 @@ public final class HiveProviders {
 
 
     private static String status(final SanctionView v) {
-        if (v.liftedAt() != 0L) {
-            return "lifted";
-        }
-        if (v.active() == 1) {
-            return "active";
-        }
-        if (v.stayed() == 1) {
-            return "stayed";
-        }
-        return "inactive";
+        // The persisted flag lags expiry until the sweep runs; the projection
+        // keeps the reported state consistent with the reported duration.
+        return SanctionState.of(v, System.currentTimeMillis()).name().toLowerCase(Locale.ROOT);
     }
 
     private String offlineName(final String uuid) {

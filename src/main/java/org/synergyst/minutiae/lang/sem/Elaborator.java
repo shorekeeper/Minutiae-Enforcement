@@ -4,6 +4,7 @@ import org.synergyst.minutiae.lang.ast.*;
 import org.synergyst.minutiae.lang.diag.DiagnosticSink;
 import org.synergyst.minutiae.lang.types.Builtins;
 import org.synergyst.minutiae.lang.types.Effect;
+import org.synergyst.minutiae.lang.types.Intrinsic;
 import org.synergyst.minutiae.lang.types.Type;
 
 import java.util.ArrayList;
@@ -26,23 +27,28 @@ import static org.synergyst.minutiae.lang.types.Type.*;
  *
  * <p>Type checking is bidirectional. {@code infer} synthesises a type from an
  * expression; {@code check} pushes an expected type into forms that require
- * context (lambdas, anonymous record literals, empty lists, match results,
- * the always-guard constant) and verifies assignability elsewhere. No
- * implicit coercion exists on any path.
+ * context (lambdas, anonymous record literals, empty lists, match and select
+ * results, where bodies, the always-guard constant) and verifies assignability
+ * elsewhere. No implicit coercion exists on any path.
  *
  * <p>Effect checking threads an allowance through every position. Constant
  * initializers, matrix cells, trigger expressions, template constraints,
  * specialisation arguments, transform bodies, and expansion arguments allow
- * {@link Effect#PURE}; guard bodies allow {@link Effect#QUERY}; verdict
- * bodies allow {@link Effect#PURE}. A lambda body is granted the effect of
- * the function type it is checked against, so a step guard constructed inside
- * a pure trigger expression is itself query-capable while its construction
- * remains pure.
+ * {@link Effect#PURE}; guard bodies allow {@link Effect#QUERY}; verdict bodies
+ * allow {@link Effect#PURE}. A lambda body is granted the effect of the
+ * function type it is checked against, and a lambda passed to a collection
+ * intrinsic is granted the allowance of its position.
  *
- * <p>Match analysis enforces totality. Over an integer subject a wildcard arm
- * is mandatory. Over a sum subject whose constructors are all nullary, either
- * every constructor is covered or a wildcard is present. Arms following a
- * wildcard, duplicate integer or constructor arms, and range patterns with an
+ * <p>Intrinsics are typed by dedicated rules at their application sites, since
+ * several are polymorphic over a small type family. An intrinsic name is not a
+ * value and cannot appear unapplied.
+ *
+ * <p>Match analysis enforces totality. Over an integer subject an unguarded
+ * wildcard arm is mandatory. Over a sum subject whose constructors are all
+ * nullary, either every constructor is covered by an unguarded arm or an
+ * unguarded wildcard is present. A guarded arm never contributes to coverage
+ * and never terminates the arm list. Arms following an unguarded wildcard,
+ * duplicate unguarded integer or constructor arms, and range patterns with an
  * inverted bound are rejected. Subjects of any other type are rejected.
  *
  * <p>A declaration that fails elaboration is reported and abandoned; its name
@@ -93,7 +99,8 @@ public final class Elaborator {
     /**
      * Elaborates one compilation unit.
      *
-     * @param decls       parsed declarations, in source order
+     * @param decls       parsed declarations, in source order, with imports
+     *                    already resolved
      * @param diagnostics the sink receiving semantic diagnostics
      * @return the elaboration result over the accepted declarations
      */
@@ -116,6 +123,11 @@ public final class Elaborator {
 
     private void declare(final Decl d) {
         switch (d) {
+            case Decl.Import i -> {
+                error("E039", i.pos(), "import '" + i.path()
+                        + "' must be resolved before elaboration");
+                throw Abort.INSTANCE;
+            }
             case Decl.Const c -> constDecl(c);
             case Decl.Schema s -> schemaDecl(s);
             case Decl.Matrix m -> matrixDecl(m);
@@ -216,7 +228,8 @@ public final class Elaborator {
             if (!admissibleTemplateParam(pt)) {
                 error("E028", p.pos(), "type " + show(pt)
                         + " is not admissible as a template parameter; admissible types are"
-                        + " Measure, Duration, Int, Text, Rule");
+                        + " Measure, Annotation, Escalation, the Duration term, Duration, Int,"
+                        + " Text, Rule, and lists of these");
                 throw Abort.INSTANCE;
             }
             if (scope.locals.put(p.name(), new Symbol.Local(p.name(), pt)) != null) {
@@ -254,12 +267,23 @@ public final class Elaborator {
         final Scope empty = new Scope(null);
         final List<Symbol.TemplateSym.SpecArg> args = new ArrayList<>(s.args().size());
         for (int i = 0; i < s.args().size(); i++) {
+            final Type pt = primary.params().get(i).type();
             switch (s.args().get(i)) {
                 case Decl.TemplateSpec.Any any ->
                         args.add(new Symbol.TemplateSym.AnyArg());
                 case Decl.TemplateSpec.Given g -> {
-                    check(g.value(), primary.params().get(i).type(), empty, Effect.PURE);
+                    check(g.value(), pt, empty, Effect.PURE);
                     args.add(new Symbol.TemplateSym.GivenArg(g.value()));
+                }
+                case Decl.TemplateSpec.Range r -> {
+                    if (!orderedType(pt)) {
+                        error("E042", r.pos(), "a range specialisation requires an ordered"
+                                + " parameter type (Int, Real, Duration), not " + show(pt));
+                        throw Abort.INSTANCE;
+                    }
+                    check(r.lo(), pt, empty, Effect.PURE);
+                    check(r.hi(), pt, empty, Effect.PURE);
+                    args.add(new Symbol.TemplateSym.RangeArg(r.lo(), r.hi()));
                 }
             }
         }
@@ -358,14 +382,29 @@ public final class Elaborator {
                 if (symbols.get(n.name()) instanceof Symbol.SchemaSym s) {
                     yield s.type();
                 }
+                // Sum types addressed by their value-namespace root are
+                // admissible as declared types of constants and parameters.
+                final Sum sum = Builtins.sumByRoot(n.name());
+                if (sum != null) {
+                    yield sum;
+                }
                 error("E002", n.pos(), "unknown type '" + n.name() + "'");
                 throw Abort.INSTANCE;
             }
         };
     }
 
+    /**
+     * Reports whether a type may parameterise a template. Admissible types
+     * are the sums that describe sanction terms, the primitive kinds admitted by
+     * {@link Builtins#TEMPLATE_PRIM_PARAMS}, and single-level lists of these.
+     */
     private static boolean admissibleTemplateParam(final Type t) {
-        if (same(t, Builtins.MEASURE)) {
+        if (t instanceof ListT l) {
+            return !(l.elem() instanceof ListT) && admissibleTemplateParam(l.elem());
+        }
+        if (same(t, Builtins.MEASURE) || same(t, Builtins.ANNOTATION)
+                || same(t, Builtins.ESCALATION_RESOLVED) || same(t, Builtins.DURATION_TERM)) {
             return true;
         }
         return t instanceof Prim p && Builtins.TEMPLATE_PRIM_PARAMS.contains(p.kind());
@@ -414,8 +453,12 @@ public final class Elaborator {
                 }
                 tables.typeOf.put(e, expected);
             }
-            case Expr.Match m -> {
-                checkMatch(m, expected, sc, allowed);
+            case Expr.Match m -> checkMatch(m, expected, sc, allowed);
+            case Expr.Select s -> checkSelect(s, expected, sc, allowed);
+            case Expr.Where w -> {
+                final Scope inner = bindScope(w, sc, allowed);
+                check(w.body(), expected, inner, allowed);
+                tables.typeOf.put(w, expected);
             }
             default -> {
                 final Type actual = infer(e, sc, allowed);
@@ -434,18 +477,43 @@ public final class Elaborator {
                     + " parameter(s); the position expects " + fn.params().size());
             throw Abort.INSTANCE;
         }
-        final Scope sc = new Scope(outer);
-        for (int i = 0; i < lam.params().size(); i++) {
-            final String p = lam.params().get(i);
-            if (sc.locals.put(p, new Symbol.Local(p, fn.params().get(i))) != null) {
-                error("E014", lam.pos(), "duplicate lambda parameter '" + p + "'");
-                throw Abort.INSTANCE;
-            }
-        }
+        final Scope sc = bindLambdaParams(lam, fn.params(), outer);
         // The body receives exactly the effect the function type grants.
         check(lam.body(), fn.result(), sc, fn.effect());
         tables.typeOf.put(lam, fn);
         tables.lambdaParams.put(lam, fn.params());
+    }
+
+    /**
+     * Infers a lambda's result type from its body under given parameter types,
+     * for positions where the result is not determined by context.
+     */
+    private Func inferLambda(final Expr.Lambda lam, final List<Type> params, final Scope outer,
+                             final Effect allowed) {
+        if (lam.params().size() != params.size()) {
+            error("E008", lam.pos(), "lambda declares " + lam.params().size()
+                    + " parameter(s); the position expects " + params.size());
+            throw Abort.INSTANCE;
+        }
+        final Scope sc = bindLambdaParams(lam, params, outer);
+        final Type result = infer(lam.body(), sc, allowed);
+        final Func fn = new Func(List.copyOf(params), result, allowed);
+        tables.typeOf.put(lam, fn);
+        tables.lambdaParams.put(lam, List.copyOf(params));
+        return fn;
+    }
+
+    private Scope bindLambdaParams(final Expr.Lambda lam, final List<Type> params,
+                                   final Scope outer) {
+        final Scope sc = new Scope(outer);
+        for (int i = 0; i < lam.params().size(); i++) {
+            final String p = lam.params().get(i);
+            if (sc.locals.put(p, new Symbol.Local(p, params.get(i))) != null) {
+                error("E014", lam.pos(), "duplicate lambda parameter '" + p + "'");
+                throw Abort.INSTANCE;
+            }
+        }
+        return sc;
     }
 
     /**
@@ -474,6 +542,8 @@ public final class Elaborator {
             case Expr.RecordLit lit -> inferRecordLit(lit, sc, allowed);
             case Expr.ListLit list -> inferList(list, sc, allowed);
             case Expr.Match m -> inferMatch(m, sc, allowed);
+            case Expr.Select s -> inferSelect(s, sc, allowed);
+            case Expr.Where w -> infer(w.body(), bindScope(w, sc, allowed), allowed);
             case Expr.Binary b -> inferBinary(b, sc, allowed);
             case Expr.Unary u -> inferUnary(u, sc, allowed);
             case Expr.With w -> inferWith(w, sc, allowed);
@@ -508,6 +578,11 @@ public final class Elaborator {
                     throw Abort.INSTANCE;
                 }
             };
+        }
+        if (Intrinsic.byName(n.name()) != null) {
+            error("E036", n.pos(), "intrinsic '" + n.name()
+                    + "' is not a value and must be applied to arguments");
+            throw Abort.INSTANCE;
         }
         final Func builtin = Builtins.function(n.name());
         if (builtin != null) {
@@ -598,6 +673,16 @@ public final class Elaborator {
     }
 
     private Type inferCall(final Expr.Call c, final Scope sc, final Effect allowed) {
+        // Intrinsic application: the name is neither locally nor globally
+        // bound, and denotes an intrinsic.
+        if (c.callee() instanceof Expr.NameRef n
+                && sc.find(n.name()) == null && !symbols.containsKey(n.name())) {
+            final Intrinsic intrinsic = Intrinsic.byName(n.name());
+            if (intrinsic != null) {
+                tables.refOf.put(n, new Symbol.IntrinsicSym(intrinsic));
+                return inferIntrinsic(intrinsic, c, sc, allowed);
+            }
+        }
         // Positional construction of a sum variant with fields.
         if (c.callee() instanceof Expr.PathRef p && p.segments().size() == 2) {
             final Sum sum = Builtins.sumByRoot(p.segments().get(0));
@@ -636,6 +721,161 @@ public final class Elaborator {
         }
         return fn.result();
     }
+
+    // ------------------------------------------------------------------
+    // Intrinsics
+    // ------------------------------------------------------------------
+
+    private Type inferIntrinsic(final Intrinsic in, final Expr.Call c, final Scope sc,
+                                final Effect allowed) {
+        final List<Expr> a = c.args();
+        switch (in) {
+            case CONCAT -> {
+                arity(in, c, 2);
+                check(a.get(0), TEXT, sc, allowed);
+                check(a.get(1), TEXT, sc, allowed);
+                return TEXT;
+            }
+            case LOWER, UPPER, TRIM -> {
+                arity(in, c, 1);
+                check(a.get(0), TEXT, sc, allowed);
+                return TEXT;
+            }
+            case STARTS_WITH, ENDS_WITH -> {
+                arity(in, c, 2);
+                check(a.get(0), TEXT, sc, allowed);
+                check(a.get(1), TEXT, sc, allowed);
+                return BOOL;
+            }
+            case REPLACE -> {
+                arity(in, c, 3);
+                for (final Expr arg : a) {
+                    check(arg, TEXT, sc, allowed);
+                }
+                return TEXT;
+            }
+            case SUBSTRING -> {
+                arity(in, c, 3);
+                check(a.get(0), TEXT, sc, allowed);
+                check(a.get(1), INT, sc, allowed);
+                check(a.get(2), INT, sc, allowed);
+                return TEXT;
+            }
+            case TO_TEXT -> {
+                arity(in, c, 1);
+                final Type t = infer(a.get(0), sc, allowed);
+                if (!(t instanceof Prim) && !(t instanceof Sum)) {
+                    operand(in, c, "text() is not defined on " + show(t));
+                }
+                return TEXT;
+            }
+            case TO_REAL -> {
+                arity(in, c, 1);
+                check(a.get(0), INT, sc, allowed);
+                return REAL;
+            }
+            case ROUND, FLOOR, CEIL -> {
+                arity(in, c, 1);
+                check(a.get(0), REAL, sc, allowed);
+                return INT;
+            }
+            case ABS -> {
+                arity(in, c, 1);
+                final Type t = infer(a.get(0), sc, allowed);
+                if (!same(t, INT) && !same(t, REAL)) {
+                    operand(in, c, "abs() is defined on Int and Real, not " + show(t));
+                }
+                return t;
+            }
+            case MIN, MAX -> {
+                arity(in, c, 2);
+                final Type t = infer(a.get(0), sc, allowed);
+                if (!orderedType(t)) {
+                    operand(in, c, in.surface() + "() requires an ordered type, not " + show(t));
+                }
+                check(a.get(1), t, sc, allowed);
+                return t;
+            }
+            case LENGTH -> {
+                arity(in, c, 1);
+                final Type t = infer(a.get(0), sc, allowed);
+                if (!same(t, TEXT) && !(t instanceof ListT)) {
+                    operand(in, c, "length() is defined on Text and lists, not " + show(t));
+                }
+                return INT;
+            }
+            case CONTAINS -> {
+                arity(in, c, 2);
+                final Type t = infer(a.get(0), sc, allowed);
+                if (same(t, TEXT)) {
+                    check(a.get(1), TEXT, sc, allowed);
+                    return BOOL;
+                }
+                if (t instanceof ListT l) {
+                    if (!equalityComparable(l.elem())) {
+                        operand(in, c, "elements of " + show(t) + " do not support equality");
+                    }
+                    check(a.get(1), l.elem(), sc, allowed);
+                    return BOOL;
+                }
+                operand(in, c, "contains() is defined on Text and lists, not " + show(t));
+            }
+            case ANY, ALL -> {
+                arity(in, c, 2);
+                final ListT l = requireList(in, c, a.get(0), sc, allowed);
+                check(a.get(1), new Func(List.of(l.elem()), BOOL, allowed), sc, allowed);
+                return BOOL;
+            }
+            case FILTER -> {
+                arity(in, c, 2);
+                final ListT l = requireList(in, c, a.get(0), sc, allowed);
+                check(a.get(1), new Func(List.of(l.elem()), BOOL, allowed), sc, allowed);
+                return l;
+            }
+            case MAP -> {
+                arity(in, c, 2);
+                final ListT l = requireList(in, c, a.get(0), sc, allowed);
+                if (a.get(1) instanceof Expr.Lambda lam) {
+                    return new ListT(inferLambda(lam, List.of(l.elem()), sc, allowed).result());
+                }
+                final Type ft = infer(a.get(1), sc, allowed);
+                if (!(ft instanceof Func f) || f.params().size() != 1
+                        || !assignable(l.elem(), f.params().get(0)) || !f.effect().le(allowed)) {
+                    operand(in, c, "map() requires a single-parameter function over "
+                            + show(l.elem()) + ", not " + show(ft));
+                }
+                return new ListT(((Func) ft).result());
+            }
+        }
+        throw Abort.INSTANCE;
+    }
+
+    private void arity(final Intrinsic in, final Expr.Call c, final int expected) {
+        if (c.args().size() != expected) {
+            error("E008", c.pos(), in.surface() + "() takes " + expected
+                    + " argument(s), got " + c.args().size());
+            throw Abort.INSTANCE;
+        }
+    }
+
+    private void operand(final Intrinsic in, final Expr.Call c, final String message) {
+        error("E041", c.pos(), message);
+        throw Abort.INSTANCE;
+    }
+
+    private ListT requireList(final Intrinsic in, final Expr.Call c, final Expr e,
+                              final Scope sc, final Effect allowed) {
+        final Type t = infer(e, sc, allowed);
+        if (t instanceof ListT l) {
+            return l;
+        }
+        operand(in, c, in.surface() + "() requires a list, not " + show(t));
+        throw Abort.INSTANCE;
+    }
+
+    // ------------------------------------------------------------------
+    // Instantiation and constructions
+    // ------------------------------------------------------------------
 
     private Type inferInstantiate(final Expr.Instantiate i, final Scope sc, final Effect allowed) {
         if (!(i.target() instanceof Expr.NameRef n)) {
@@ -815,6 +1055,61 @@ public final class Elaborator {
     }
 
     // ------------------------------------------------------------------
+    // Where bindings
+    // ------------------------------------------------------------------
+
+    /**
+     * Elaborates the bindings of a where expression into a child scope. Each
+     * binding is inferred under the scope holding its predecessors, so a
+     * binding may reference those before it and shadow names of enclosing
+     * scopes; two bindings of one block may not share a name.
+     */
+    private Scope bindScope(final Expr.Where w, final Scope outer, final Effect allowed) {
+        final Scope inner = new Scope(outer);
+        for (final Expr.Binding b : w.bindings()) {
+            if (inner.locals.containsKey(b.name())) {
+                error("E014", b.pos(), "duplicate binding '" + b.name() + "'");
+                throw Abort.INSTANCE;
+            }
+            final Type t = infer(b.value(), inner, allowed);
+            inner.locals.put(b.name(), new Symbol.Local(b.name(), t));
+        }
+        return inner;
+    }
+
+    // ------------------------------------------------------------------
+    // Select
+    // ------------------------------------------------------------------
+
+    private Type inferSelect(final Expr.Select s, final Scope sc, final Effect allowed) {
+        Type result = null;
+        for (final Expr.Branch b : s.branches()) {
+            check(b.cond(), BOOL, sc, allowed);
+            if (result == null) {
+                result = infer(b.body(), sc, allowed);
+            } else {
+                check(b.body(), result, sc, allowed);
+            }
+        }
+        if (result == null) {
+            result = infer(s.otherwise(), sc, allowed);
+        } else {
+            check(s.otherwise(), result, sc, allowed);
+        }
+        return result;
+    }
+
+    private void checkSelect(final Expr.Select s, final Type expected, final Scope sc,
+                             final Effect allowed) {
+        for (final Expr.Branch b : s.branches()) {
+            check(b.cond(), BOOL, sc, allowed);
+            check(b.body(), expected, sc, allowed);
+        }
+        check(s.otherwise(), expected, sc, allowed);
+        tables.typeOf.put(s, expected);
+    }
+
+    // ------------------------------------------------------------------
     // Match analysis
     // ------------------------------------------------------------------
 
@@ -823,6 +1118,9 @@ public final class Elaborator {
         validatePatterns(m, subject);
         Type result = null;
         for (final Expr.Arm arm : m.arms()) {
+            if (arm.guard() != null) {
+                check(arm.guard(), BOOL, sc, allowed);
+            }
             if (result == null) {
                 result = infer(arm.body(), sc, allowed);
             } else {
@@ -837,6 +1135,9 @@ public final class Elaborator {
         final Type subject = infer(m.subject(), sc, allowed);
         validatePatterns(m, subject);
         for (final Expr.Arm arm : m.arms()) {
+            if (arm.guard() != null) {
+                check(arm.guard(), BOOL, sc, allowed);
+            }
             check(arm.body(), expected, sc, allowed);
         }
         tables.typeOf.put(m, expected);
@@ -850,21 +1151,31 @@ public final class Elaborator {
                     + show(subject));
             throw Abort.INSTANCE;
         }
+        if (m.arms().isEmpty()) {
+            error("E011", m.pos(), "a match requires at least one arm");
+            throw Abort.INSTANCE;
+        }
         boolean wildcardSeen = false;
         final Set<Long> ints = new HashSet<>();
         final Set<String> ctors = new HashSet<>();
         for (final Expr.Arm arm : m.arms()) {
             if (wildcardSeen) {
-                error("E012", arm.pos(), "arm is unreachable: it follows a wildcard arm");
+                error("E012", arm.pos(), "arm is unreachable: it follows an unguarded wildcard arm");
                 throw Abort.INSTANCE;
             }
+            // A guarded arm may fail its guard and so never covers its pattern.
+            final boolean covers = arm.guard() == null;
             switch (arm.pattern()) {
-                case Pattern.WildPat ignored -> wildcardSeen = true;
+                case Pattern.WildPat ignored -> wildcardSeen = covers;
                 case Pattern.IntPat p -> {
                     requireInt(overInt, arm.pattern().pos());
-                    if (!ints.add(p.value())) {
-                        error("E012", p.pos(), "duplicate integer arm " + p.value());
+                    if (ints.contains(p.value())) {
+                        error("E012", p.pos(), "arm is unreachable: integer " + p.value()
+                                + " is already covered");
                         throw Abort.INSTANCE;
+                    }
+                    if (covers) {
+                        ints.add(p.value());
                     }
                 }
                 case Pattern.RangePat p -> {
@@ -888,24 +1199,27 @@ public final class Elaborator {
                                 + overSum.name());
                         throw Abort.INSTANCE;
                     }
-                    if (!ctors.add(c.name())) {
-                        error("E012", p.pos(), "duplicate constructor arm "
-                                + overSum.name() + "::" + c.name());
+                    if (ctors.contains(c.name())) {
+                        error("E012", p.pos(), "arm is unreachable: constructor "
+                                + overSum.name() + "::" + c.name() + " is already covered");
                         throw Abort.INSTANCE;
+                    }
+                    if (covers) {
+                        ctors.add(c.name());
                     }
                 }
             }
         }
         if (overInt && !wildcardSeen) {
-            error("E011", m.pos(), "a match over Int requires a wildcard arm");
+            error("E011", m.pos(), "a match over Int requires an unguarded wildcard arm");
             throw Abort.INSTANCE;
         }
         if (overSum != null && !wildcardSeen) {
             for (final Ctor c : overSum.ctors()) {
                 if (!c.fields().isEmpty() || !ctors.contains(c.name())) {
                     error("E011", m.pos(), "match over " + overSum.name()
-                            + " is not exhaustive; add a wildcard arm or cover every"
-                            + " nullary constructor");
+                            + " is not exhaustive; add an unguarded wildcard arm or cover"
+                            + " every nullary constructor with an unguarded arm");
                     throw Abort.INSTANCE;
                 }
             }
@@ -981,6 +1295,11 @@ public final class Elaborator {
                 error("E019", b.pos(), "'/' is not defined between "
                         + show(lt) + " and " + show(rt));
                 throw Abort.INSTANCE;
+            }
+            case MOD -> {
+                check(b.left(), INT, sc, allowed);
+                check(b.right(), INT, sc, allowed);
+                yield INT;
             }
         };
     }

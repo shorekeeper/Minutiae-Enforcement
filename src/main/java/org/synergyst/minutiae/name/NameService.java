@@ -1,5 +1,8 @@
 package org.synergyst.minutiae.name;
 
+import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -11,6 +14,7 @@ import org.synergyst.minutiae.storage.Storage;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -108,6 +112,41 @@ public final class NameService implements LifecycleComponent, Listener {
         }
         fillAsync(uuid);
         return uuid.toString();
+    }
+
+    /**
+     * Resolves a name to a known account without blocking the caller.
+     *
+     * <p>The online set and the platform's offline-player cache answer
+     * synchronously; a miss consults the persisted username history, which is
+     * case-insensitive. A name unknown to every source resolves to null. No
+     * remote lookup is performed: this method identifies accounts the server
+     * has observed, which is the population every display and investigation
+     * path operates over.
+     *
+     * @param name the account name
+     * @return a stage yielding the account, or null when unknown
+     */
+    public CompletableFuture<UUID> resolveAccount(final String name) {
+        final Player online = Bukkit.getPlayerExact(name);
+        if (online != null) {
+            return CompletableFuture.completedFuture(online.getUniqueId());
+        }
+        final OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(name);
+        if (cached != null) {
+            return CompletableFuture.completedFuture(cached.getUniqueId());
+        }
+        return storage.resolveUuidByName(name).thenApply(raw -> {
+            if (raw == null) {
+                return null;
+            }
+            try {
+                return UUID.fromString(raw);
+            } catch (final IllegalArgumentException malformed) {
+                log.warn("names", "malformed persisted uuid '%s' for name '%s'", raw, name);
+                return null;
+            }
+        });
     }
 
     private void fillAsync(final UUID uuid) {

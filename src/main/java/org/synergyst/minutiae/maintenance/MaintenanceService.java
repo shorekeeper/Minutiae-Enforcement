@@ -9,47 +9,46 @@ import org.synergyst.minutiae.fingerprint.FingerprintEngine;
 import org.synergyst.minutiae.fingerprint.SessionRegistry;
 import org.synergyst.minutiae.lifecycle.LifecycleComponent;
 import org.synergyst.minutiae.log.KernelLogger;
+import org.synergyst.minutiae.storage.RetentionConfig;
+import org.synergyst.minutiae.storage.Storage;
 
 /**
  * Periodic background maintenance.
  *
- * <p>On each tick the service evicts stale fingerprint sessions past their
- * retention grace, sweeps fully-expired behavioural records to free memory, and
- * reconciles concealment for every online player so that a ghost or shadow whose
- * window has lapsed becomes visible again without requiring a rejoin. The
- * concealment reconciliation is skipped entirely when no behavioural state
- * exists, keeping the common idle case to a single map-emptiness check.
+ * <p>Three concerns run on the sweep tick and two on coarser multiples of it.
+ * Every tick deactivates sanctions whose temporal window has elapsed, evicts
+ * stale fingerprint sessions, sweeps fully-expired behavioural records, and
+ * reconciles concealment for online players. On its own multiple the tick
+ * rebuilds the fingerprint frequency aggregate, and on another the tick prunes
+ * rows past their retention horizons.
  *
- * <p>The service additionally amortises the rebuild of the fingerprint
- * value-frequency aggregate across sweeps. The aggregate underlies the
- * value-conditioned non-match likelihood of the evidence model and need not be
- * current to the instant; rebuilding it on a coarse multiple of the sweep period
- * bounds its staleness while keeping per-sweep cost negligible. The rebuild
- * itself is dispatched by the engine to the asynchronous scheduler and never
- * blocks the sweep.
- *
- * <p>The refresh cadence is expressed as a whole number of sweeps, computed once
- * at construction as the configured refresh period divided by the sweep period
- * and floored at one sweep. A running sweep counter triggers the refresh when it
- * reaches that multiple, after which it resets.
+ * <p>Coarse work is scheduled by counter rather than by a second timer: one
+ * timer keeps the ordering of storage operations deterministic and avoids two
+ * tasks contending for the connection pool.
  *
  * <p>The task runs on the main thread because it consults the online-player set
- * and manipulates cross-player visibility. Its interval is coarse, so the
- * per-tick cost is amortised and negligible relative to the server tick budget.
+ * and manipulates cross-player visibility. Every storage operation it triggers is
+ * dispatched to the asynchronous scheduler and observed through a completion
+ * stage, so no tick blocks on I/O.
  */
 public final class MaintenanceService implements LifecycleComponent {
 
     private final KernelLogger log;
     private final JavaPlugin plugin;
+    private final Storage storage;
     private final SessionRegistry sessions;
     private final BehaviourManager behaviour;
     private final BehaviourEffects effects;
     private final FingerprintEngine fingerprint;
+    private final RetentionConfig retention;
+
     private final long intervalTicks;
     private final long sessionGraceMillis;
-    private final long freqRefreshEverySweeps;
+    private final long refreshEverySweeps;
+    private final long pruneEverySweeps;
 
     private long sweepsSinceRefresh;
+    private long sweepsSincePrune;
     private BukkitTask task;
 
     /**
@@ -57,37 +56,43 @@ public final class MaintenanceService implements LifecycleComponent {
      *
      * @param log                 diagnostic logger
      * @param plugin              owning plugin, for scheduling and world access
+     * @param storage             persistence backend
      * @param sessions            fingerprint session registry to evict from
      * @param behaviour           behavioural state manager to sweep
      * @param effects             behavioural effects, for concealment reconcile
      * @param fingerprint         fingerprint engine, for frequency refresh
+     * @param retention           retention configuration governing the prune
      * @param intervalSeconds     sweep period in seconds, floored at one second
      * @param sessionGraceSeconds session retention grace in seconds
-     * @param freqRefreshSeconds  frequency-aggregate rebuild period in seconds,
-     *                            floored at one second
+     * @param refreshSeconds      frequency-aggregate rebuild period in seconds
      */
     public MaintenanceService(final KernelLogger log,
                               final JavaPlugin plugin,
+                              final Storage storage,
                               final SessionRegistry sessions,
                               final BehaviourManager behaviour,
                               final BehaviourEffects effects,
                               final FingerprintEngine fingerprint,
+                              final RetentionConfig retention,
                               final long intervalSeconds,
                               final long sessionGraceSeconds,
-                              final long freqRefreshSeconds) {
+                              final long refreshSeconds) {
         this.log = log;
         this.plugin = plugin;
+        this.storage = storage;
         this.sessions = sessions;
         this.behaviour = behaviour;
         this.effects = effects;
         this.fingerprint = fingerprint;
+        this.retention = retention;
         this.intervalTicks = Math.max(1L, intervalSeconds) * 20L;
         this.sessionGraceMillis = Math.max(0L, sessionGraceSeconds) * 1000L;
-        // Convert the refresh period from seconds to sweeps: (period_ticks) /
-        // (sweep_ticks), floored at one so a refresh occurs at least every sweep
-        // when the configured period is shorter than the sweep period.
-        final long refreshTicks = Math.max(1L, freqRefreshSeconds) * 20L;
-        this.freqRefreshEverySweeps = Math.max(1L, refreshTicks / this.intervalTicks);
+        // Coarse cadences are expressed as whole sweeps, floored at one so that a
+        // configured period shorter than the sweep period collapses to every tick.
+        this.refreshEverySweeps =
+                Math.max(1L, (Math.max(1L, refreshSeconds) * 20L) / this.intervalTicks);
+        this.pruneEverySweeps =
+                Math.max(1L, (retention.intervalMinutes() * 60L * 20L) / this.intervalTicks);
     }
 
     @Override
@@ -99,8 +104,10 @@ public final class MaintenanceService implements LifecycleComponent {
     public void boot() {
         this.task = plugin.getServer().getScheduler().runTaskTimer(
                 plugin, this::sweep, intervalTicks, intervalTicks);
-        log.info("maintenance", "sweeper scheduled every %d tick(s); frequency refresh every %d sweep(s)",
-                intervalTicks, freqRefreshEverySweeps);
+        log.info("maintenance", "sweeper scheduled every %d tick(s); refresh every %d sweep(s);"
+                        + " prune %s every %d sweep(s)",
+                intervalTicks, refreshEverySweeps,
+                retention.enabled() ? "enabled" : "disabled", pruneEverySweeps);
     }
 
     @Override
@@ -113,25 +120,55 @@ public final class MaintenanceService implements LifecycleComponent {
     private void sweep() {
         final long now = System.currentTimeMillis();
 
+        storage.deactivateExpired(now).whenComplete((result, err) -> {
+            if (err != null) {
+                log.warn("maintenance", "expiry sweep failed: %s", err.getMessage());
+                return;
+            }
+            if (result.mutated()) {
+                log.info("maintenance", "expiry sweep: %d expired, %d stay(s) lapsed,"
+                                + " %d suspension(s) lapsed",
+                        result.expired(), result.staysLapsed(), result.suspensionsLapsed());
+            }
+        });
+
         final int evicted = sessions.evictStale(now, sessionGraceMillis);
         final int removed = behaviour.sweepExpired(now);
 
+        // The emptiness guard keeps the idle case to one map read; without any
+        // behavioural state there is nothing to reveal.
         if (!behaviour.isEmpty()) {
             for (final Player player : plugin.getServer().getOnlinePlayers()) {
                 effects.reconcileConcealment(player, now);
             }
         }
 
-        // Amortise the frequency-aggregate rebuild across sweeps. The engine
-        // dispatches the blocking refresh to the async scheduler, so this call
-        // returns immediately and never stalls the tick.
-        if (++sweepsSinceRefresh >= freqRefreshEverySweeps) {
+        if (++sweepsSinceRefresh >= refreshEverySweeps) {
             sweepsSinceRefresh = 0L;
             fingerprint.refreshFrequencies(now);
         }
 
+        if (retention.enabled() && ++sweepsSincePrune >= pruneEverySweeps) {
+            sweepsSincePrune = 0L;
+            storage.pruneRetention(retention, now).whenComplete((result, err) -> {
+                if (err != null) {
+                    log.warn("maintenance", "retention prune failed: %s", err.getMessage());
+                    return;
+                }
+                if (result.mutated()) {
+                    log.info("maintenance", "retention prune removed %d row(s):"
+                                    + " signals=%d transcripts=%d sessions=%d audit=%d"
+                                    + " firings=%d addresses=%d",
+                            result.total(), result.signals(), result.transcripts(),
+                            result.sessions(), result.audit(), result.firings(),
+                            result.addresses());
+                }
+            });
+        }
+
         if (evicted > 0 || removed > 0) {
-            log.trace("maintenance", "swept %d session(s), %d behaviour record(s)", evicted, removed);
+            log.trace("maintenance", "swept %d session(s), %d behaviour record(s)",
+                    evicted, removed);
         }
     }
 }

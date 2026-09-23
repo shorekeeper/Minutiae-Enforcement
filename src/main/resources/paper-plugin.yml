@@ -31,6 +31,8 @@ permissions:
     children:
       minutiae.staff: true
       minutiae.command.reload: true
+      minutiae.command.prune: true
+      minutiae.fingerprint.adjudicate: true
       minutiae.command.info: true
       minutiae.commute.aggravate: true
       minutiae.waive: true
@@ -46,6 +48,7 @@ permissions:
       minutiae.lift.cascade: true
       minutiae.lift.bulk: true
       minutiae.lift.reinstate: true
+      minutiae.command.alam.rearm: true
 
   minutiae.staff:
     description: 'Standard moderation surface.'
@@ -101,13 +104,15 @@ permissions:
   minutiae.command.info:      { description: 'Inspect a sanction.',         default: false }
   minutiae.command.docket:    { description: 'View a player docket.',       default: false }
   minutiae.command.reload:    { description: 'Reload configuration.',       default: op }
+  minutiae.command.prune:     { description: 'Execute a retention prune.',  default: op }
   minutiae.command.ping:      { description: 'Probe storage.',              default: false }
   minutiae.command.rules:     { description: 'Inspect rules.',              default: false }
   minutiae.command.layouts:   { description: 'Inspect layouts.',            default: false }
   minutiae.command.annotations: { description: 'Inspect annotations.',      default: false }
   minutiae.command.fingerprint: { description: 'Inspect fingerprints.',     default: false }
-  minutiae.command.verbose:   { description: 'Toggle verbose reports.',     default: false }
-  minutiae.command.alam:  { description: 'Inspect and simulate automata.', default: op }
+  minutiae.command.verbose:     { description: 'Toggle verbose reports.',     default: false }
+  minutiae.command.alam:        { description: 'Inspect and simulate automata.', default: op }
+  minutiae.command.alam.rearm: { description: 'Rearm a tripped automaton breaker.', default: op }
 
   minutiae.commute.mitigate:  { description: 'Commute toward a lighter measure.',  default: false }
   minutiae.commute.aggravate: { description: 'Commute toward a harsher measure.',  default: op }
@@ -127,3 +132,4 @@ permissions:
 
   minutiae.notify.staff:      { description: 'Receive staff notifications.',       default: false }
   minutiae.fingerprint.alert: { description: 'Receive evasion alerts.',            default: false }
+  minutiae.fingerprint.adjudicate: { description: 'Adjudicate evasion alerts and record distinct persons.', default: op }

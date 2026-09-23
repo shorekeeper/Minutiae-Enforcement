@@ -20,12 +20,19 @@ import java.util.List;
  *   <li>{@link Instantiate} arguments are compile-time expressions; their
  *       admissibility against the target's parameter kinds is verified during
  *       elaboration.</li>
+ *   <li>{@link Select} is the ordered conditional: the body of the first
+ *       branch whose condition holds, or the mandatory fallback.</li>
+ *   <li>{@link Where} introduces sequential local bindings visible to the
+ *       body; each binding is evaluated once.</li>
+ *   <li>An {@link Arm} may carry a guard, evaluated after its pattern matches;
+ *       a guarded arm does not contribute to exhaustiveness.</li>
  * </ul>
  */
 public sealed interface Expr permits Expr.IntLit, Expr.RealLit, Expr.BoolLit,
         Expr.DurLit, Expr.TextLit, Expr.RuleLit, Expr.NameRef, Expr.PathRef,
         Expr.Member, Expr.Call, Expr.Instantiate, Expr.RecordLit, Expr.ListLit,
-        Expr.Lambda, Expr.Match, Expr.Binary, Expr.Unary, Expr.With {
+        Expr.Lambda, Expr.Match, Expr.Select, Expr.Where, Expr.Binary, Expr.Unary,
+        Expr.With {
 
     /** Returns the expression's source position. */
     Pos pos();
@@ -93,6 +100,21 @@ public sealed interface Expr permits Expr.IntLit, Expr.RealLit, Expr.BoolLit,
     record Match(Expr subject, List<Arm> arms, Pos pos) implements Expr {
     }
 
+    /**
+     * An ordered conditional. Branches are tried in source order; the body of
+     * the first branch whose condition holds is the value, and {@code otherwise}
+     * is the value when no condition holds.
+     */
+    record Select(List<Branch> branches, Expr otherwise, Pos pos) implements Expr {
+    }
+
+    /**
+     * A body evaluated under sequential local bindings. Each binding may
+     * reference the bindings before it; the body may reference all of them.
+     */
+    record Where(Expr body, List<Binding> bindings, Pos pos) implements Expr {
+    }
+
     /** A binary operation. */
     record Binary(BinOp op, Expr left, Expr right, Pos pos) implements Expr {
     }
@@ -109,7 +131,22 @@ public sealed interface Expr permits Expr.IntLit, Expr.RealLit, Expr.BoolLit,
     record FieldInit(String name, Expr value, Pos pos) {
     }
 
-    /** One arm of a match expression. */
-    record Arm(Pattern pattern, Expr body, Pos pos) {
+    /**
+     * One arm of a match expression.
+     *
+     * @param pattern the pattern
+     * @param guard   an additional condition, or null when unguarded
+     * @param body    the arm body
+     * @param pos     source position
+     */
+    record Arm(Pattern pattern, Expr guard, Expr body, Pos pos) {
+    }
+
+    /** One branch of a select expression. */
+    record Branch(Expr cond, Expr body, Pos pos) {
+    }
+
+    /** One local binding of a where expression. */
+    record Binding(String name, Expr value, Pos pos) {
     }
 }

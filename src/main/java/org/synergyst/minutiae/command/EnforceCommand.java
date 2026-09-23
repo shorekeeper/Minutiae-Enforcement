@@ -1,7 +1,6 @@
 package org.synergyst.minutiae.command;
 
 import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.synergyst.minutiae.annotation.AnnotationRegistry;
@@ -21,10 +20,13 @@ import org.synergyst.minutiae.message.Arg;
 import org.synergyst.minutiae.message.MessageKey;
 import org.synergyst.minutiae.message.MessageService;
 import org.synergyst.minutiae.message.ReasonData;
+import org.synergyst.minutiae.name.NameService;
+import org.synergyst.minutiae.notify.NotificationService;
 import org.synergyst.minutiae.resolve.ResolveException;
 import org.synergyst.minutiae.resolve.ResolvedSanction;
 import org.synergyst.minutiae.resolve.SanctionResolver;
 import org.synergyst.minutiae.storage.AppealView;
+import org.synergyst.minutiae.storage.SanctionState;
 import org.synergyst.minutiae.storage.SanctionView;
 import org.synergyst.minutiae.storage.Storage;
 import org.synergyst.minutiae.time.DurationSpec;
@@ -64,6 +66,8 @@ public final class EnforceCommand {
     private final LayoutRegistry layouts;
     private final AnnotationRegistry annotations;
     private final MessageService messages;
+    private final NotificationService notifications;
+    private final NameService names;
     private final SpecCompleter specCompleter;
     private final RecentIds recents;
     private final LiftResolver liftResolver;
@@ -75,6 +79,8 @@ public final class EnforceCommand {
                           final LayoutRegistry layouts,
                           final AnnotationRegistry annotations,
                           final MessageService messages,
+                          final NotificationService notifications,
+                          final NameService names,
                           final SpecCompleter specCompleter,
                           final RecentIds recents) {
         this.resolver = resolver;
@@ -84,6 +90,8 @@ public final class EnforceCommand {
         this.layouts = layouts;
         this.annotations = annotations;
         this.messages = messages;
+        this.notifications = notifications;
+        this.names = names;
         this.specCompleter = specCompleter;
         this.recents = recents;
         this.liftResolver = new LiftResolver(annotations);
@@ -310,37 +318,49 @@ public final class EnforceCommand {
         return messages.durationText(messages.localeTagFor(to), new DurationSpec(remaining, false));
     }
 
+    /**
+     * Renders the lifecycle state of a sanction in the recipient's locale. The
+     * state is derived through {@link SanctionState} rather than read from the
+     * persisted flag, so a sanction past its expiry reads as expired even before
+     * the sweep clears the flag.
+     */
     private String statusOf(final CommandSender to, final SanctionView v) {
-        if (v.liftedAt() != 0L) {
-            return messages.plain(to, MessageKey.STATUS_LIFTED,
+        return switch (SanctionState.of(v, System.currentTimeMillis())) {
+            case LIFTED -> messages.plain(to, MessageKey.STATUS_LIFTED,
                     Arg.s("actor", v.liftedBy() != null ? v.liftedBy() : "?"),
                     Arg.key("kind", MessageKey.liftKindKey(LiftKind.fromCode(v.liftKind()))));
-        }
-        if (v.active() == 1) {
-            return messages.plain(to, MessageKey.STATUS_ACTIVE);
-        }
-        if (v.stayed() == 1) {
-            return messages.plain(to, MessageKey.STATUS_STAYED);
-        }
-        return messages.plain(to, MessageKey.STATUS_INACTIVE);
+            case ACTIVE -> messages.plain(to, MessageKey.STATUS_ACTIVE);
+            case STAYED -> messages.plain(to, MessageKey.STATUS_STAYED);
+            case SUSPENDED -> messages.plain(to, MessageKey.STATUS_SUSPENDED);
+            case EXPIRED -> messages.plain(to, MessageKey.STATUS_EXPIRED);
+            case INACTIVE -> messages.plain(to, MessageKey.STATUS_INACTIVE);
+        };
     }
 
     private String nameOf(final String uuid) {
-        final OfflinePlayer op = Bukkit.getOfflinePlayer(UUID.fromString(uuid));
-        return op.getName() != null ? op.getName() : uuid;
+        try {
+            return names.name(UUID.fromString(uuid));
+        } catch (final IllegalArgumentException malformed) {
+            return uuid;
+        }
     }
 
     private void docket(final Ctx ctx, final int page) {
         final String name = ctx.str("player");
         final CommandSender to = ctx.sender();
-        final org.bukkit.OfflinePlayer op = Bukkit.getOfflinePlayerIfCached(name);
-        if (op == null) {
-            messages.send(to, MessageKey.DOCKET_UNKNOWN, Arg.s("player", name));
-            return;
-        }
+        names.resolveAccount(name).thenAccept(account -> {
+            if (account == null) {
+                messages.send(to, MessageKey.DOCKET_UNKNOWN, Arg.s("player", name));
+                return;
+            }
+            renderDocket(to, name, account.toString(), page);
+        });
+    }
+
+    private void renderDocket(final CommandSender to, final String name, final String uuid,
+                              final int page) {
         final int perPage = 8;
         final int offset = (page - 1) * perPage;
-        final String uuid = op.getUniqueId().toString();
 
         storage.countSanctions(uuid).thenCompose(total ->
                         storage.listSanctions(uuid, perPage, offset).thenApply(rows ->
@@ -411,25 +431,67 @@ public final class EnforceCommand {
                 messages.send(actor, MessageKey.APPEAL_ALREADY_DECIDED, Arg.n("id", appealId));
                 return;
             }
-            storage.decideAppeal(appealId, status, reason, actor.getName(), System.currentTimeMillis())
+            storage.decideAppeal(appealId, status, reason, actor.getName(),
+                            System.currentTimeMillis())
                     .thenAccept(rows -> {
                         if (rows == 0) {
-                            messages.send(actor, MessageKey.APPEAL_ALREADY_DECIDED, Arg.n("id", appealId));
+                            messages.send(actor, MessageKey.APPEAL_ALREADY_DECIDED,
+                                    Arg.n("id", appealId));
                             return;
                         }
                         final boolean accepted = "ACCEPTED".equals(status);
-                        messages.send(actor, accepted ? MessageKey.APPEAL_ACCEPTED : MessageKey.APPEAL_DENIED,
+                        messages.send(actor,
+                                accepted ? MessageKey.APPEAL_ACCEPTED : MessageKey.APPEAL_DENIED,
                                 Arg.n("id", appealId));
+
+                        // The verdict fragment is a rich argument so that each
+                        // recipient reads it in their own locale.
+                        final MessageKey verdictKey = accepted
+                                ? MessageKey.APPEAL_STATUS_ACCEPTED
+                                : MessageKey.APPEAL_STATUS_DENIED;
+
+                        notifications.dispatch(List.of(), MessageKey.NOTIFY_APPEAL_DECISION,
+                                Arg.n("appeal", appealId),
+                                Arg.n("id", appeal.banId()),
+                                Arg.key("verdict", verdictKey),
+                                Arg.s("reviewer", actor.getName()));
+
+                        // The appellant is informed when online; an offline
+                        // appellant learns the outcome from the refusal screen or
+                        // by resubmission, which the duplicate guard prevents
+                        // while a decision stands.
+                        notifyAppellant(appeal.appellant(), appealId, verdictKey, reason);
+
                         if (accepted) {
-                            // An accepted appeal asserts the sanction was
-                            // wrongly issued or excessive; the lift is a
-                            // vacatur and the record leaves precedent.
+                            // An accepted appeal asserts the sanction was wrongly
+                            // issued or excessive; the lift is a vacatur and the
+                            // record leaves precedent.
                             lift.lift(actor, appeal.banId(), LiftKind.VACATE,
                                     reason != null ? reason
                                             : messages.plain(actor, MessageKey.APPEAL_LIFT_REASON));
                         }
                     });
         });
+    }
+
+    /**
+     * Delivers an appeal verdict to the appellant when they are online.
+     *
+     * @param appellant  the appellant name as recorded on submission
+     * @param appealId   the appeal identifier
+     * @param verdictKey the localised verdict fragment
+     * @param reason     the reviewer's reason, or null
+     */
+    private void notifyAppellant(final String appellant, final long appealId,
+                                 final MessageKey verdictKey, final String reason) {
+        final Player online = Bukkit.getPlayerExact(appellant);
+        if (online == null) {
+            return;
+        }
+        messages.send(online, MessageKey.APPEAL_DECIDED_SUBJECT,
+                Arg.n("appeal", appealId),
+                Arg.key("verdict", verdictKey),
+                Arg.s("reason", reason != null ? reason : "-"));
     }
 
     private List<String> completePlayers(final CompleteCtx ctx) {

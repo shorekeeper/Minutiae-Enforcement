@@ -29,18 +29,15 @@ import java.util.regex.PatternSyntaxException;
  * their values by name. Template declarations remain symbolic; every
  * instantiation site evaluates its arguments, selects the first matching
  * specialisation in declaration order (a fixed argument matches by structural
- * value equality, the wildcard matches anything), verifies every primary
- * constraint under the bound parameters, and evaluates the selected body in a
- * child environment binding all parameters; results are memoised per template
- * by canonical argument key. Rule declarations reduce their trigger
- * expressions to data, validate the trigger shape against the declared event
- * list, and capture guard and verdict values. Expansion declarations apply a
- * transform value element-wise over a matrix value, collecting produced
- * layout descriptors and rules; layout keys are checked for global
- * uniqueness. Automaton declarations resolve to ordered rule lists: the
- * parent's resolved list is copied, each override first removes every
- * inherited rule whose first event equals the named event and then inserts
- * its replacement, and each use appends.
+ * value equality, a range argument by inclusive bounds, the wildcard matches
+ * anything), verifies every primary constraint under the bound parameters, and
+ * evaluates the selected body in a child environment binding all parameters;
+ * results are memoised per template by canonical argument key. Rule
+ * declarations reduce their trigger expressions to data, validate the trigger
+ * shape against the declared event list, and capture guard and verdict values.
+ * Expansion declarations apply a transform value element-wise over a matrix
+ * value, collecting produced layout descriptors and rules. Automaton
+ * declarations resolve to ordered rule lists.
  *
  * <p>Guard and verdict bodies are captured, never executed. All arithmetic is
  * checked: integer overflow, division by zero, negative duration results, and
@@ -93,12 +90,36 @@ public final class Evaluator {
         this.diags = diagnostics;
     }
 
+    /**
+     * Evaluates an elaborated compilation unit.
+     *
+     * @param elab        the elaboration result
+     * @param diagnostics the sink receiving evaluation diagnostics
+     * @return the residual artifacts
+     */
+    public static Output run(final ElabResult elab, final DiagnosticSink diagnostics) {
+        final Evaluator ev = new Evaluator(elab, diagnostics);
+        for (final Decl d : elab.declarations()) {
+            try {
+                ev.evalDecl(d);
+            } catch (final Abort a) {
+                // Reported; siblings continue.
+            }
+        }
+        return new Output(Map.copyOf(ev.constants), List.copyOf(ev.layouts),
+                ev.rules, List.copyOf(ev.expandedRules), ev.automata);
+    }
+
     // ------------------------------------------------------------------
     // Declarations
     // ------------------------------------------------------------------
 
     private void evalDecl(final Decl d) {
         switch (d) {
+            case Decl.Import ignored -> {
+                // Imports are spliced before elaboration; an accepted one cannot
+                // reach evaluation.
+            }
             case Decl.Const c -> {
                 final Value v = eval(c.init(), global);
                 constants.put(c.name(), v);
@@ -262,6 +283,12 @@ public final class Evaluator {
             switch (item) {
                 case Decl.Automaton.Use u -> {
                     final Value.RuleV r = rules.get(u.rule());
+                    if (r == null) {
+                        // The rule failed evaluation and its diagnostic is already
+                        // reported; an automaton over a missing member cannot be
+                        // resolved and is abandoned without a second report.
+                        throw Abort.INSTANCE;
+                    }
                     if (current.putIfAbsent(u.rule(), r) != null) {
                         error("V017", u.pos(), "rule '" + u.rule()
                                 + "' is already a member of automaton '" + a.name() + "'");
@@ -281,7 +308,11 @@ public final class Evaluator {
                         diags.warning("W001", o.pos().line(), o.pos().column(),
                                 "override on '" + o.event() + "' removed no inherited rule");
                     }
-                    current.put(o.rule(), rules.get(o.rule()));
+                    final Value.RuleV replacement = rules.get(o.rule());
+                    if (replacement == null) {
+                        throw Abort.INSTANCE;
+                    }
+                    current.put(o.rule(), replacement);
                 }
             }
         }
@@ -316,6 +347,8 @@ public final class Evaluator {
             case Expr.Lambda lam -> new Value.ClosureV(lam.params(), lam.body(), env,
                     (Type.Func) tables.typeOf.get(lam));
             case Expr.Match m -> evalMatch(m, env);
+            case Expr.Select s -> evalSelect(s, env);
+            case Expr.Where w -> evalWhere(w, env);
             case Expr.Binary b -> evalBinary(b, env);
             case Expr.Unary u -> evalUnary(u, env);
             case Expr.With w -> evalWith(w, env);
@@ -368,6 +401,20 @@ public final class Evaluator {
     }
 
     private Value evalCall(final Expr.Call c, final Env env) {
+        // Intrinsic application.
+        if (c.callee() instanceof Expr.NameRef n
+                && tables.refOf.get(n) instanceof Symbol.IntrinsicSym in) {
+            final List<Value> args = new ArrayList<>(c.args().size());
+            for (final Expr arg : c.args()) {
+                args.add(eval(arg, env));
+            }
+            try {
+                return Intrinsics.apply(in.intrinsic(), args, (fn, xs) -> apply(fn, xs, c.pos()));
+            } catch (final Intrinsics.Fault f) {
+                error(f.code(), c.pos(), f.getMessage());
+                throw Abort.INSTANCE;
+            }
+        }
         // Positional variant construction.
         if (c.callee() instanceof Expr.PathRef p
                 && tables.refOf.get(p) instanceof Symbol.CtorSym ctor
@@ -457,36 +504,38 @@ public final class Evaluator {
                 throw Abort.INSTANCE;
             }
         }
-        final Expr body = selectBody(tpl, args);
+        final Expr body = selectBody(tpl, args, i.pos());
         final Value result = eval(body, frame);
         memo.put(key, result);
         return result;
     }
 
-    private Expr selectBody(final Symbol.TemplateSym tpl, final List<Value> args) {
+    private Expr selectBody(final Symbol.TemplateSym tpl, final List<Value> args, final Pos pos) {
         for (final Symbol.TemplateSym.Spec spec : tpl.specs()) {
             boolean matches = true;
-            for (int k = 0; k < spec.args().size(); k++) {
-                switch (spec.args().get(k)) {
-                    case Symbol.TemplateSym.AnyArg ignored -> {
-                        // Matches any value.
-                    }
-                    case Symbol.TemplateSym.GivenArg g -> {
-                        final Value fixed = eval(g.value(), global);
-                        if (!Value.equal(fixed, args.get(k))) {
-                            matches = false;
-                        }
-                    }
-                }
-                if (!matches) {
-                    break;
-                }
+            for (int k = 0; k < spec.args().size() && matches; k++) {
+                matches = switch (spec.args().get(k)) {
+                    case Symbol.TemplateSym.AnyArg ignored -> true;
+                    case Symbol.TemplateSym.GivenArg g ->
+                            Value.equal(eval(g.value(), global), args.get(k));
+                    case Symbol.TemplateSym.RangeArg r -> within(
+                            eval(r.lo(), global), args.get(k), eval(r.hi(), global), pos);
+                };
             }
             if (matches) {
                 return spec.body();
             }
         }
         return tpl.body();
+    }
+
+    private boolean within(final Value lo, final Value v, final Value hi, final Pos pos) {
+        try {
+            return Intrinsics.compareOrdered(lo, v) <= 0 && Intrinsics.compareOrdered(v, hi) <= 0;
+        } catch (final Intrinsics.Fault f) {
+            error(f.code(), pos, f.getMessage());
+            throw Abort.INSTANCE;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -538,15 +587,19 @@ public final class Evaluator {
     }
 
     // ------------------------------------------------------------------
-    // Match and operators
+    // Control flow
     // ------------------------------------------------------------------
 
     private Value evalMatch(final Expr.Match m, final Env env) {
         final Value subject = eval(m.subject(), env);
         for (final Expr.Arm arm : m.arms()) {
-            if (matches(arm.pattern(), subject)) {
-                return eval(arm.body(), env);
+            if (!matches(arm.pattern(), subject)) {
+                continue;
             }
+            if (arm.guard() != null && !((Value.BoolV) eval(arm.guard(), env)).value()) {
+                continue;
+            }
+            return eval(arm.body(), env);
         }
         // Exhaustiveness is proven at elaboration; reaching this point is an
         // internal inconsistency, reported rather than thrown raw.
@@ -564,6 +617,28 @@ public final class Evaluator {
                     && vv.ctor().equals(pp.segments().get(1));
         };
     }
+
+    private Value evalSelect(final Expr.Select s, final Env env) {
+        for (final Expr.Branch b : s.branches()) {
+            if (((Value.BoolV) eval(b.cond(), env)).value()) {
+                return eval(b.body(), env);
+            }
+        }
+        return eval(s.otherwise(), env);
+    }
+
+    private Value evalWhere(final Expr.Where w, final Env env) {
+        // Bindings are evaluated once each, in order, each visible to the next.
+        final Env frame = env.child(w.bindings().size());
+        for (final Expr.Binding b : w.bindings()) {
+            frame.bind(b.name(), eval(b.value(), frame));
+        }
+        return eval(w.body(), frame);
+    }
+
+    // ------------------------------------------------------------------
+    // Operators
+    // ------------------------------------------------------------------
 
     private Value evalBinary(final Expr.Binary b, final Env env) {
         switch (b.op()) {
@@ -606,6 +681,7 @@ public final class Evaluator {
             case SUB -> arith(l, r, b.pos(), '-');
             case MUL -> multiply(l, r, b.pos());
             case DIV -> divide(l, r, b.pos());
+            case MOD -> modulo(l, r, b.pos());
             case AND, OR -> throw Abort.INSTANCE; // Unreachable.
         };
     }
@@ -613,13 +689,9 @@ public final class Evaluator {
     private boolean compare(final Value l, final Value r, final org.synergyst.minutiae.lang.ast.BinOp op,
                             final Pos pos) {
         final int c;
-        if (l instanceof Value.IntV a && r instanceof Value.IntV b) {
-            c = Long.compare(a.value(), b.value());
-        } else if (l instanceof Value.RealV a && r instanceof Value.RealV b) {
-            c = Double.compare(a.value(), b.value());
-        } else if (l instanceof Value.DurV a && r instanceof Value.DurV b) {
-            c = Long.compare(a.value().millis(), b.value().millis());
-        } else {
+        try {
+            c = Intrinsics.compareOrdered(l, r);
+        } catch (final Intrinsics.Fault f) {
             error("V013", pos, "incomparable compile-time values");
             throw Abort.INSTANCE;
         }
@@ -635,7 +707,6 @@ public final class Evaluator {
     private Value arith(final Value l, final Value r, final Pos pos, final char op) {
         if (l instanceof Value.IntV a && r instanceof Value.IntV b) {
             try {
-                yieldNothing();
                 return new Value.IntV(op == '+'
                         ? Math.addExact(a.value(), b.value())
                         : Math.subtractExact(a.value(), b.value()));
@@ -712,6 +783,16 @@ public final class Evaluator {
         throw Abort.INSTANCE;
     }
 
+    private Value modulo(final Value l, final Value r, final Pos pos) {
+        final long a = ((Value.IntV) l).value();
+        final long b = ((Value.IntV) r).value();
+        if (b == 0L) {
+            error("V005", pos, "division by zero");
+            throw Abort.INSTANCE;
+        }
+        return new Value.IntV(a % b);
+    }
+
     private Value evalUnary(final Expr.Unary u, final Env env) {
         final Value v = eval(u.operand(), env);
         return switch (u.op()) {
@@ -738,34 +819,6 @@ public final class Evaluator {
     // Helpers
     // ------------------------------------------------------------------
 
-    // ------------------------------------------------------------------
-    // Entry point
-    // ------------------------------------------------------------------
-
-    /**
-     * Evaluates an elaborated compilation unit.
-     *
-     * @param elab        the elaboration result
-     * @param diagnostics the sink receiving evaluation diagnostics
-     * @return the residual artifacts
-     */
-    public static Output run(final ElabResult elab, final DiagnosticSink diagnostics) {
-        final Evaluator ev = new Evaluator(elab, diagnostics);
-        for (final Decl d : elab.declarations()) {
-            try {
-                ev.evalDecl(d);
-            } catch (final Abort a) {
-                // Reported; siblings continue.
-            }
-        }
-        return new Output(Map.copyOf(ev.constants), List.copyOf(ev.layouts),
-                ev.rules, List.copyOf(ev.expandedRules), ev.automata);
-    }
-
-    // ------------------------------------------------------------------
-    // Helpers
-    // ------------------------------------------------------------------
-
     private Symbol requireSymbol(final String name) {
         // Declarations reaching evaluation were accepted by elaboration and
         // therefore carry their symbols; absence is an internal inconsistency.
@@ -778,9 +831,5 @@ public final class Evaluator {
 
     private void error(final String code, final Pos pos, final String message) {
         diags.error(code, pos.line(), pos.column(), message);
-    }
-
-    private static void yieldNothing() {
-        // Keeps the arithmetic try-blocks structurally uniform.
     }
 }

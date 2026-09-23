@@ -30,11 +30,17 @@ import static org.synergyst.minutiae.lang.lex.TokenKind.*;
  * diagnostics. Control flow inside the parser uses a preallocated stackless
  * sentinel; no throwable escapes {@link #parse}.
  *
+ * <p>The keyword {@code where} serves three positions, each syntactically
+ * unambiguous: after a template parameter list it opens the constraint block;
+ * after a match pattern it introduces an arm guard; after a complete expression
+ * and immediately before {@code {} it opens a binding block, which binds
+ * looser than every operator so that {@code a && b where { ... }} scopes the
+ * bindings over the whole conjunction.
+ *
  * <p>Where a type-argument or specialisation-argument list is immediately
  * followed by an equals sign, the lexer's maximal munch yields a fused
  * {@code >=} token. The parser splits that token, treating it as a closing
- * angle followed by a pending assignment, so no whitespace is required at the
- * boundary.
+ * angle followed by a pending assignment.
  *
  * <p>The instance holds mutable cursor state and is single-use.
  */
@@ -89,6 +95,7 @@ public final class Parser {
 
     private Decl declaration() {
         return switch (kind()) {
+            case KW_IMPORT -> importDecl();
             case KW_CONST -> constDecl();
             case KW_SCHEMA -> schemaDecl();
             case KW_MATRIX -> matrixDecl();
@@ -107,6 +114,19 @@ public final class Parser {
     // ------------------------------------------------------------------
     // Declarations
     // ------------------------------------------------------------------
+
+    private Decl importDecl() {
+        final Pos pos = pos();
+        expect(KW_IMPORT, "expected 'import'");
+        if (!at(TEXT)) {
+            report("P020", "expected a quoted import path but found " + describe());
+            throw Abort.INSTANCE;
+        }
+        final String path = buf.textValue(cur);
+        advance();
+        expect(SEMI, "expected ';' after import path");
+        return new Decl.Import(path, pos);
+    }
 
     private Decl constDecl() {
         final Pos pos = pos();
@@ -239,10 +259,17 @@ public final class Parser {
             if (at(WILDCARD)) {
                 args.add(new Decl.TemplateSpec.Any(pos()));
                 advance();
+                continue;
+            }
+            // Specialisation arguments share the instantiation-argument grammar:
+            // additive only, so the closing '>' survives. A '..' between two
+            // arguments forms an inclusive range.
+            final Expr lo = addExpr();
+            if (eat(DOTDOT)) {
+                final Expr hi = addExpr();
+                args.add(new Decl.TemplateSpec.Range(lo, hi, lo.pos()));
             } else {
-                // Specialisation arguments share the instantiation-argument
-                // grammar: additive only, so the closing '>' survives.
-                args.add(new Decl.TemplateSpec.Given(addExpr()));
+                args.add(new Decl.TemplateSpec.Given(lo));
             }
         } while (eat(COMMA));
         expectCloseAngle();
@@ -356,8 +383,49 @@ public final class Parser {
     // Expressions (precedence-climbing)
     // ------------------------------------------------------------------
 
+    /**
+     * Parses a full expression, including any trailing binding blocks. The
+     * binding form binds looser than every operator: the block scopes over the
+     * entire preceding expression.
+     */
     private Expr expr() {
-        return orExpr();
+        Expr body = orExpr();
+        while (at(KW_WHERE) && kindAt(cur + 1) == LBRACE) {
+            body = bindingBlock(body);
+        }
+        return body;
+    }
+
+    private Expr bindingBlock(final Expr body) {
+        final Pos p = pos();
+        expect(KW_WHERE, "expected 'where'");
+        expect(LBRACE, "expected '{' after 'where'");
+        final List<Expr.Binding> bindings = new ArrayList<>(4);
+        final Set<String> seen = new HashSet<>(8);
+        while (!at(RBRACE) && !at(EOF)) {
+            final Pos bp = pos();
+            if (!at(IDENT)) {
+                report("P015", "expected a binding name but found " + describe());
+                throw Abort.INSTANCE;
+            }
+            final String name = buf.lexeme(cur);
+            advance();
+            expect(ASSIGN, "expected '=' after binding name");
+            final Expr value = expr();
+            if (!seen.add(name)) {
+                report("P016", "duplicate binding '" + name + "'", bp);
+            }
+            bindings.add(new Expr.Binding(name, value, bp));
+            if (!eat(COMMA)) {
+                break;
+            }
+        }
+        expect(RBRACE, "expected '}' to close binding block");
+        if (bindings.isEmpty()) {
+            report("P017", "binding block must contain at least one binding", p);
+            throw Abort.INSTANCE;
+        }
+        return new Expr.Where(body, bindings, p);
     }
 
     private Expr orExpr() {
@@ -421,8 +489,8 @@ public final class Parser {
 
     private Expr mulExpr() {
         Expr left = unary();
-        while (at(STAR) || at(SLASH)) {
-            final BinOp op = at(STAR) ? BinOp.MUL : BinOp.DIV;
+        while (at(STAR) || at(SLASH) || at(PERCENT)) {
+            final BinOp op = at(STAR) ? BinOp.MUL : at(SLASH) ? BinOp.DIV : BinOp.MOD;
             final Pos p = pos();
             advance();
             left = new Expr.Binary(op, left, unary(), p);
@@ -522,16 +590,6 @@ public final class Parser {
      * {@code <}. Returns the arguments on success; restores the cursor and
      * returns null on any failure, in which case the {@code <} is left for
      * the relational operator.
-     *
-     * <p>Arguments are parsed with the additive grammar rather than the full
-     * expression grammar: an instantiation argument is a value (a measure
-     * path, a duration, an integer, a text, a rule identifier, or their
-     * arithmetic combination), never a comparison, and admitting relational
-     * operators here would let a trailing argument consume the closing
-     * {@code >} as a greater-than operator. A comparison over a template
-     * parameter belongs in the template's {@code where} block, which lies
-     * outside the brackets and retains the full grammar. A parenthesised
-     * argument still reaches the full grammar through the primary rule.
      */
     private List<Expr> tryInstantiationArgs() {
         final int save = cur;
@@ -564,7 +622,7 @@ public final class Parser {
     private static boolean followsInstantiation(final TokenKind k) {
         return switch (k) {
             case LPAREN, LBRACE, RPAREN, RBRACE, RBRACKET,
-                 COMMA, SEMI, DOT, FATARROW, KW_WITH -> true;
+                 COMMA, SEMI, DOT, FATARROW, KW_WITH, KW_WHERE -> true;
             default -> false;
         };
     }
@@ -624,6 +682,9 @@ public final class Parser {
             case KW_MATCH -> {
                 return matchExpr(p);
             }
+            case KW_SELECT -> {
+                return selectExpr(p);
+            }
             case WILDCARD -> {
                 report("P004", "the wildcard is not an expression");
                 throw Abort.INSTANCE;
@@ -659,7 +720,6 @@ public final class Parser {
                 }
             }
             if (cur != save && at(RPAREN)) {
-                final int afterParen = cur;
                 advance();
                 if (at(ARROW)) {
                     advance();
@@ -671,11 +731,8 @@ public final class Parser {
                         speculationDepth++;
                     }
                 }
-                cur = afterParen;
-                cur = save;
-            } else {
-                cur = save;
             }
+            cur = save;
         } catch (final Abort a) {
             cur = save;
         } finally {
@@ -742,15 +799,56 @@ public final class Parser {
         while (!at(RBRACE) && !at(EOF)) {
             final Pos ap = pos();
             final Pattern pat = pattern();
+            Expr guard = null;
+            if (eat(KW_WHERE)) {
+                guard = expr();
+            }
             expect(FATARROW, "expected '=>' in match arm");
             final Expr body = expr();
-            arms.add(new Expr.Arm(pat, body, ap));
+            arms.add(new Expr.Arm(pat, guard, body, ap));
             if (!eat(COMMA)) {
                 break;
             }
         }
         expect(RBRACE, "expected '}' to close match");
         return new Expr.Match(subject, arms, p);
+    }
+
+    private Expr selectExpr(final Pos p) {
+        expect(KW_SELECT, "expected 'select'");
+        expect(LBRACE, "expected '{' after 'select'");
+        final List<Expr.Branch> branches = new ArrayList<>(4);
+        Expr otherwise = null;
+        while (!at(RBRACE) && !at(EOF)) {
+            final Pos bp = pos();
+            if (eat(KW_OTHERWISE)) {
+                expect(FATARROW, "expected '=>' after 'otherwise'");
+                otherwise = expr();
+                eat(COMMA);
+                if (!at(RBRACE)) {
+                    report("P018", "'otherwise' must be the final branch of a select", bp);
+                    throw Abort.INSTANCE;
+                }
+                break;
+            }
+            final Expr cond = expr();
+            expect(FATARROW, "expected '=>' in select branch");
+            final Expr body = expr();
+            branches.add(new Expr.Branch(cond, body, bp));
+            if (!eat(COMMA)) {
+                break;
+            }
+        }
+        expect(RBRACE, "expected '}' to close select");
+        if (otherwise == null) {
+            report("P019", "select requires an 'otherwise' branch", p);
+            throw Abort.INSTANCE;
+        }
+        if (branches.isEmpty()) {
+            report("P014", "select requires at least one conditional branch", p);
+            throw Abort.INSTANCE;
+        }
+        return new Expr.Select(branches, otherwise, p);
     }
 
     private Pattern pattern() {
@@ -794,7 +892,7 @@ public final class Parser {
         final int entered = cur;
         while (!at(EOF)) {
             switch (kind()) {
-                case KW_CONST, KW_SCHEMA, KW_MATRIX, KW_TRANSFORM, KW_EXPAND,
+                case KW_IMPORT, KW_CONST, KW_SCHEMA, KW_MATRIX, KW_TRANSFORM, KW_EXPAND,
                      KW_TEMPLATE, KW_RULE, KW_AUTOMATON -> {
                     if (cur != entered) {
                         return;
@@ -900,15 +998,9 @@ public final class Parser {
 
     /**
      * Consumes a name in a position where only a name can appear, admitting
-     * keywords as ordinary identifiers.
-     *
-     * <p>Record field names, member-access names, and schema field names are
-     * syntactically unambiguous: the preceding token ({@code .} or a field
-     * type) fixes the interpretation, so a word that elsewhere serves as a
-     * keyword ({@code rule}, {@code guard}, {@code with}) is admitted here as
-     * a plain name. Without this admission a descriptor field could never be
-     * named after a keyword, which the built-in {@code Layout} ({@code .rule})
-     * and {@code Step} ({@code .guard}) descriptors require.
+     * keywords as ordinary identifiers. Record field names, member-access
+     * names, and schema field names are fixed by the preceding token, so a
+     * word that elsewhere serves as a keyword is admitted here as a plain name.
      *
      * @param what diagnostic description of the expected name
      * @return the name lexeme
@@ -929,7 +1021,8 @@ public final class Parser {
             case KW_RULE, KW_CONDITION, KW_TRIGGER, KW_GUARD, KW_VERDICT,
                  KW_TEMPLATE, KW_WHERE, KW_AUTOMATON, KW_OVERRIDE, KW_USE,
                  KW_CONST, KW_SCHEMA, KW_MATRIX, KW_ROW, KW_TRANSFORM,
-                 KW_EXPAND, KW_MATCH, KW_WITH, KW_TRUE, KW_FALSE -> true;
+                 KW_EXPAND, KW_MATCH, KW_WITH, KW_TRUE, KW_FALSE,
+                 KW_SELECT, KW_OTHERWISE, KW_IMPORT -> true;
             default -> false;
         };
     }

@@ -58,7 +58,7 @@ public enum Measure {
     }
 
     /**
-     * Parses a measure by name, case-insensitively.
+     * Parses a measure by name, case-insensitively under the root locale.
      *
      * @param raw the measure name
      * @return the measure
@@ -68,7 +68,7 @@ public enum Measure {
         if (raw == null) {
             throw new IllegalArgumentException("measure is null");
         }
-        final String s = raw.trim().toUpperCase();
+        final String s = raw.trim().toUpperCase(java.util.Locale.ROOT);
         for (final Measure m : values()) {
             if (m.name().equals(s)) {
                 return m;

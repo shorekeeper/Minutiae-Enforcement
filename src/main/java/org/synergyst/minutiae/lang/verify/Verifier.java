@@ -227,8 +227,24 @@ public final class Verifier {
             case Expr.Match m -> {
                 walkExpr(m.subject(), ruleName);
                 for (final Expr.Arm arm : m.arms()) {
+                    if (arm.guard() != null) {
+                        walkExpr(arm.guard(), ruleName);
+                    }
                     walkExpr(arm.body(), ruleName);
                 }
+            }
+            case Expr.Select s -> {
+                for (final Expr.Branch b : s.branches()) {
+                    walkExpr(b.cond(), ruleName);
+                    walkExpr(b.body(), ruleName);
+                }
+                walkExpr(s.otherwise(), ruleName);
+            }
+            case Expr.Where w -> {
+                for (final Expr.Binding b : w.bindings()) {
+                    walkExpr(b.value(), ruleName);
+                }
+                walkExpr(w.body(), ruleName);
             }
             case Expr.Binary b -> {
                 walkExpr(b.left(), ruleName);

@@ -18,6 +18,7 @@ package org.synergyst.minutiae.storage;
  * @param measure       measure name
  * @param active        active flag
  * @param stayed        stay flag
+ * @param suspended     suspended-sentence flag
  * @param behaviourMask behavioural constraint mask
  * @param liftedAt      lift timestamp, or zero
  * @param liftedBy      lifting actor, or null
@@ -38,6 +39,7 @@ public record SanctionView(long id,
                            String measure,
                            int active,
                            int stayed,
+                           int suspended,
                            long behaviourMask,
                            long liftedAt,
                            String liftedBy,

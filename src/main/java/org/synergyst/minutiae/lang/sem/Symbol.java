@@ -3,6 +3,7 @@ package org.synergyst.minutiae.lang.sem;
 import org.synergyst.minutiae.lang.ast.Decl;
 import org.synergyst.minutiae.lang.ast.Expr;
 import org.synergyst.minutiae.lang.ast.Pos;
+import org.synergyst.minutiae.lang.types.Intrinsic;
 import org.synergyst.minutiae.lang.types.Type;
 
 import java.util.ArrayList;
@@ -12,12 +13,13 @@ import java.util.List;
  * A resolved program symbol.
  *
  * <p>All top-level declarations share one namespace; the elaborator rejects a
- * duplicate name across kinds. Local symbols (lambda parameters and template
- * parameters) live in lexical scopes and never enter the global table.
+ * duplicate name across kinds. Local symbols (lambda parameters, template
+ * parameters, and where-bindings) live in lexical scopes and never enter the
+ * global table.
  */
 public sealed interface Symbol permits Symbol.ConstSym, Symbol.SchemaSym,
         Symbol.MatrixSym, Symbol.TransformSym, Symbol.TemplateSym,
-        Symbol.RuleSym, Symbol.AutomatonSym, Symbol.BuiltinFn,
+        Symbol.RuleSym, Symbol.AutomatonSym, Symbol.BuiltinFn, Symbol.IntrinsicSym,
         Symbol.CtorSym, Symbol.AlwaysSym, Symbol.Local {
 
     /** A named constant with its declared type and initializer. */
@@ -51,7 +53,7 @@ public sealed interface Symbol permits Symbol.ConstSym, Symbol.SchemaSym,
         }
 
         /** One specialisation argument. */
-        public sealed interface SpecArg permits GivenArg, AnyArg {
+        public sealed interface SpecArg permits GivenArg, AnyArg, RangeArg {
         }
 
         /** A fixed specialisation argument matched by value equality. */
@@ -60,6 +62,10 @@ public sealed interface Symbol permits Symbol.ConstSym, Symbol.SchemaSym,
 
         /** The wildcard specialisation argument. */
         public record AnyArg() implements SpecArg {
+        }
+
+        /** An inclusive range specialisation argument over an ordered type. */
+        public record RangeArg(Expr lo, Expr hi) implements SpecArg {
         }
 
         private final String name;
@@ -126,6 +132,10 @@ public sealed interface Symbol permits Symbol.ConstSym, Symbol.SchemaSym,
 
     /** An environment-reading built-in function. */
     record BuiltinFn(String name, Type.Func type) implements Symbol {
+    }
+
+    /** A pure intrinsic function, resolved at an application site. */
+    record IntrinsicSym(Intrinsic intrinsic) implements Symbol {
     }
 
     /** A sum constructor addressed by path. */

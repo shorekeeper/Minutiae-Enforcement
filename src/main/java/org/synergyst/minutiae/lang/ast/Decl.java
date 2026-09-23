@@ -6,12 +6,13 @@ import java.util.List;
  * A top-level declaration.
  *
  * <p>The declaration set is closed. Every declaration introduces a named,
- * immutable, compile-time value, with two exceptions that introduce sets of
- * values: {@link Expand} contributes the results of applying a transform to a
- * matrix, and {@link Automaton} contributes a named rule set assembled by set
- * algebra over previously declared rules.
+ * immutable, compile-time value, with three exceptions: {@link Expand}
+ * contributes the results of applying a transform to a matrix,
+ * {@link Automaton} contributes a named rule set assembled by set algebra over
+ * previously declared rules, and {@link Import} splices the declarations of
+ * another source into the unit before elaboration.
  */
-public sealed interface Decl permits Decl.Const, Decl.Schema, Decl.Matrix,
+public sealed interface Decl permits Decl.Import, Decl.Const, Decl.Schema, Decl.Matrix,
         Decl.Transform, Decl.Expand, Decl.Template, Decl.TemplateSpec,
         Decl.Rule, Decl.Automaton {
 
@@ -20,6 +21,21 @@ public sealed interface Decl permits Decl.Const, Decl.Schema, Decl.Matrix,
 
     /** Returns the declared name, or null for declarations without one. */
     String name();
+
+    /**
+     * An import of another source, by path relative to the definitions
+     * directory. Resolved before elaboration; never reaches later phases.
+     *
+     * @param path the relative source path
+     * @param pos  source position
+     */
+    record Import(String path, Pos pos) implements Decl {
+
+        @Override
+        public String name() {
+            return null;
+        }
+    }
 
     /**
      * A named constant of a declared type.
@@ -112,7 +128,8 @@ public sealed interface Decl permits Decl.Const, Decl.Schema, Decl.Matrix,
     /**
      * A template specialisation selected by argument matching. A wildcard
      * argument admits any value in its position; a given argument must equal
-     * the instantiation argument for the specialisation to apply.
+     * the instantiation argument; a range argument admits any value within its
+     * inclusive bounds.
      *
      * @param kind produced value kind, matching the primary
      * @param name specialised template name
@@ -123,8 +140,8 @@ public sealed interface Decl permits Decl.Const, Decl.Schema, Decl.Matrix,
     record TemplateSpec(TemplateKind kind, String name, List<SpecArg> args,
                         Expr body, Pos pos) implements Decl {
 
-        /** A specialisation argument: a fixed expression or the wildcard. */
-        public sealed interface SpecArg permits Given, Any {
+        /** A specialisation argument. */
+        public sealed interface SpecArg permits Given, Any, Range {
         }
 
         /** A fixed specialisation argument. */
@@ -133,6 +150,10 @@ public sealed interface Decl permits Decl.Const, Decl.Schema, Decl.Matrix,
 
         /** The wildcard specialisation argument. */
         public record Any(Pos pos) implements SpecArg {
+        }
+
+        /** An inclusive range specialisation argument over an ordered type. */
+        public record Range(Expr lo, Expr hi, Pos pos) implements SpecArg {
         }
     }
 
@@ -144,11 +165,6 @@ public sealed interface Decl permits Decl.Const, Decl.Schema, Decl.Matrix,
     /**
      * A rule: one implication from a condition to a verdict over one or more
      * event types.
-     *
-     * <p>The condition comprises exactly one trigger expression and exactly
-     * one guard expression; the verdict is exactly one expression. All three
-     * are mandatory by grammar; totality of the produced descriptor is
-     * enforced by later phases.
      *
      * @param events  event type names, at least one
      * @param name    rule name

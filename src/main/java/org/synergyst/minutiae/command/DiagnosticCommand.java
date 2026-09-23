@@ -1,6 +1,7 @@
 package org.synergyst.minutiae.command;
 
 import org.bukkit.Bukkit;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.synergyst.minutiae.annotation.AnnotationRegistry;
@@ -21,14 +22,18 @@ import org.synergyst.minutiae.message.Arg;
 import org.synergyst.minutiae.message.MessageKey;
 import org.synergyst.minutiae.message.MessageService;
 import org.synergyst.minutiae.message.Ph;
+import org.synergyst.minutiae.name.NameService;
 import org.synergyst.minutiae.preference.PreferenceService;
 import org.synergyst.minutiae.rule.RuleRegistry;
+import org.synergyst.minutiae.storage.RetentionConfig;
 import org.synergyst.minutiae.storage.Storage;
 import org.synergyst.minutiae.time.DurationSpec;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Diagnostic command tree exposing subsystem state.
@@ -47,6 +52,7 @@ public final class DiagnosticCommand {
     private static final String PERMISSION_LAYOUTS = "minutiae.command.layouts";
     private static final String PERMISSION_ANNOTATIONS = "minutiae.command.annotations";
     private static final String PERMISSION_FINGERPRINT = "minutiae.command.fingerprint";
+    private static final String PERMISSION_ADJUDICATE = "minutiae.fingerprint.adjudicate";
 
     private final Storage storage;
     private final RuleRegistry rules;
@@ -60,6 +66,8 @@ public final class DiagnosticCommand {
     private static final String PERMISSION_VERBOSE = "minutiae.command.verbose";
 
     private final PreferenceService preferences;
+    private final RetentionConfig retention;
+    private final NameService names;
 
     public DiagnosticCommand(final Storage storage,
                              final RuleRegistry rules,
@@ -68,6 +76,8 @@ public final class DiagnosticCommand {
                              final FingerprintService fingerprint,
                              final MessageService messages,
                              final PreferenceService preferences,
+                             final RetentionConfig retention,
+                             final NameService names,
                              final ReloadManager reloads,
                              final JavaPlugin plugin) {
         this.storage = storage;
@@ -77,6 +87,8 @@ public final class DiagnosticCommand {
         this.fingerprint = fingerprint;
         this.messages = messages;
         this.preferences = preferences;
+        this.retention = retention;
+        this.names = names;
         this.reloads = reloads;
         this.plugin = plugin;
     }
@@ -114,16 +126,36 @@ public final class DiagnosticCommand {
                 .then(Node.literal("reload")
                         .permission("minutiae.command.reload")
                         .executes(this::reload))
+                .then(Node.literal("prune")
+                        .permission("minutiae.command.prune")
+                        .executes(this::prunePreview)
+                        .then(Node.literal("confirm").executes(this::pruneExecute)))
                 .then(Node.literal("fingerprint")
                         .permission(PERMISSION_FINGERPRINT)
+                        .then(Node.literal("adjudicate")
+                                .permission(PERMISSION_ADJUDICATE)
+                                .then(Node.argument("suspect", Args.word())
+                                        .suggests(ctx -> onlineNames())
+                                        .then(Node.literal("match")
+                                                .executes(ctx -> adjudicate(ctx, true)))
+                                        .then(Node.literal("distinct")
+                                                .executes(ctx -> adjudicate(ctx, false)))))
+                        .then(Node.literal("exempt")
+                                .permission(PERMISSION_ADJUDICATE)
+                                .then(Node.argument("first", Args.word())
+                                        .suggests(ctx -> onlineNames())
+                                        .then(Node.argument("second", Args.word())
+                                                .suggests(ctx -> onlineNames())
+                                                .executes(ctx -> exempt(ctx, true)))))
+                        .then(Node.literal("unexempt")
+                                .permission(PERMISSION_ADJUDICATE)
+                                .then(Node.argument("first", Args.word())
+                                        .suggests(ctx -> onlineNames())
+                                        .then(Node.argument("second", Args.word())
+                                                .suggests(ctx -> onlineNames())
+                                                .executes(ctx -> exempt(ctx, false)))))
                         .then(Node.argument("name", Args.word())
-                                .suggests(ctx -> {
-                                    final List<String> names = new ArrayList<>();
-                                    for (final Player p : Bukkit.getOnlinePlayers()) {
-                                        names.add(p.getName());
-                                    }
-                                    return names;
-                                })
+                                .suggests(ctx -> onlineNames())
                                 .executes(this::fingerprintInspect)));
     }
 
@@ -285,6 +317,116 @@ public final class DiagnosticCommand {
         });
     }
 
+    /**
+     * Records a moderator's verdict on the most recent evasion alert of an
+     * account. A confirmed match reinforces the reliability of every signal type
+     * that carried the flag; a distinct verdict penalises them and additionally
+     * records the pair as distinct persons so the same household is not flagged
+     * again.
+     */
+    private void adjudicate(final Ctx ctx, final boolean match) {
+        final String name = ctx.str("suspect");
+        final CommandSender to = ctx.sender();
+        names.resolveAccount(name).thenAccept(uuid -> {
+            if (uuid == null) {
+                messages.send(to, MessageKey.FINGERPRINT_UNKNOWN_ACCOUNT, Arg.s("name", name));
+                return;
+            }
+            final FingerprintService.Alert alert = fingerprint.lastAlert(uuid);
+            if (alert == null) {
+                messages.send(to, MessageKey.FINGERPRINT_NO_ALERT, Arg.s("name", name));
+                return;
+            }
+            final long now = System.currentTimeMillis();
+            CompletableFuture<Void> step =
+                    fingerprint.engine().adjudicate(alert.agreedTypes(), match);
+            if (!match) {
+                step = step.thenCompose(ignored -> fingerprint.engine()
+                        .exempt(uuid.toString(), alert.bannedUuid(), to.getName(), now));
+            }
+            step.whenComplete((ignored, err) -> {
+                if (err != null) {
+                    messages.send(to, MessageKey.ERROR_COMMAND, Arg.s("error", rootMessage(err)));
+                    return;
+                }
+                fingerprint.clearAlert(uuid);
+                messages.send(to, MessageKey.FINGERPRINT_ADJUDICATED,
+                        Arg.s("name", name),
+                        Arg.key("verdict", match
+                                ? MessageKey.FINGERPRINT_VERDICT_MATCH
+                                : MessageKey.FINGERPRINT_VERDICT_DISTINCT));
+            });
+        });
+    }
+
+    /** Records or removes a distinct-person assertion between two accounts. */
+    private void exempt(final Ctx ctx, final boolean add) {
+        final String first = ctx.str("first");
+        final String second = ctx.str("second");
+        final CommandSender to = ctx.sender();
+        names.resolveAccount(first)
+                .thenCombine(names.resolveAccount(second), (a, b) -> new UUID[]{a, b})
+                .thenAccept(pair -> {
+                    if (pair[0] == null) {
+                        messages.send(to, MessageKey.FINGERPRINT_UNKNOWN_ACCOUNT,
+                                Arg.s("name", first));
+                        return;
+                    }
+                    if (pair[1] == null) {
+                        messages.send(to, MessageKey.FINGERPRINT_UNKNOWN_ACCOUNT,
+                                Arg.s("name", second));
+                        return;
+                    }
+                    if (pair[0].equals(pair[1])) {
+                        messages.send(to, MessageKey.FINGERPRINT_EXEMPT_SELF);
+                        return;
+                    }
+                    final String a = pair[0].toString();
+                    final String b = pair[1].toString();
+                    if (add) {
+                        fingerprint.engine().exempt(a, b, to.getName(), System.currentTimeMillis())
+                                .whenComplete((ignored, err) -> {
+                                    if (err != null) {
+                                        messages.send(to, MessageKey.ERROR_COMMAND,
+                                                Arg.s("error", rootMessage(err)));
+                                        return;
+                                    }
+                                    messages.send(to, MessageKey.FINGERPRINT_EXEMPTED,
+                                            Arg.s("first", first), Arg.s("second", second));
+                                });
+                    } else {
+                        fingerprint.engine().unexempt(a, b).whenComplete((removed, err) -> {
+                            if (err != null) {
+                                messages.send(to, MessageKey.ERROR_COMMAND,
+                                        Arg.s("error", rootMessage(err)));
+                                return;
+                            }
+                            messages.send(to, removed
+                                            ? MessageKey.FINGERPRINT_UNEXEMPTED
+                                            : MessageKey.FINGERPRINT_NOT_EXEMPT,
+                                    Arg.s("first", first), Arg.s("second", second));
+                        });
+                    }
+                });
+    }
+
+    private static List<String> onlineNames() {
+        final List<String> out = new ArrayList<>();
+        for (final Player p : Bukkit.getOnlinePlayers()) {
+            out.add(p.getName());
+        }
+        return out;
+    }
+
+    private static String rootMessage(final Throwable t) {
+        Throwable c = t;
+        while (c.getCause() != null) {
+            c = c.getCause();
+        }
+        final String m = c.getMessage();
+        return m != null ? m : c.getClass().getSimpleName();
+    }
+
     private void signalLine(final Ctx ctx, final String label, final String value) {
         messages.send(ctx.sender(), MessageKey.FINGERPRINT_LINE,
                 Arg.s("label", label), Arg.s("value", value != null ? value : "-"));
@@ -314,6 +456,49 @@ public final class DiagnosticCommand {
             sb.append('@').append(names.get(i));
         }
         return sb.toString();
+    }
+
+    /**
+     * Reports the configured retention horizons without removing any row. No
+     * count is shown: counting each table would cost a full scan per table for
+     * information the operator can obtain from the executed prune itself.
+     */
+    private void prunePreview(final Ctx ctx) {
+        if (!retention.enabled()) {
+            messages.send(ctx.sender(), MessageKey.PRUNE_DISABLED);
+            return;
+        }
+        messages.send(ctx.sender(), MessageKey.PRUNE_PREVIEW,
+                Arg.n("signals", retention.signalDays()),
+                Arg.n("transcripts", retention.transcriptDays()),
+                Arg.n("sessions", retention.sessionDays()),
+                Arg.n("audit", retention.auditDays()),
+                Arg.n("firings", retention.firingDays()),
+                Arg.n("addresses", retention.addressDays()));
+    }
+
+    private void pruneExecute(final Ctx ctx) {
+        if (!retention.enabled()) {
+            messages.send(ctx.sender(), MessageKey.PRUNE_DISABLED);
+            return;
+        }
+        final CommandSender to = ctx.sender();
+        storage.pruneRetention(retention, System.currentTimeMillis())
+                .whenComplete((result, err) -> {
+                    if (err != null) {
+                        messages.send(to, MessageKey.ERROR_ENFORCE_FAILED,
+                                Arg.s("error", err.getMessage()));
+                        return;
+                    }
+                    messages.send(to, MessageKey.PRUNE_DONE,
+                            Arg.n("total", result.total()),
+                            Arg.n("signals", result.signals()),
+                            Arg.n("transcripts", result.transcripts()),
+                            Arg.n("sessions", result.sessions()),
+                            Arg.n("audit", result.audit()),
+                            Arg.n("firings", result.firings()),
+                            Arg.n("addresses", result.addresses()));
+                });
     }
 
     private void reload(final Ctx ctx) {

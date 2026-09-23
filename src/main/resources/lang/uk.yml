@@ -35,6 +35,8 @@ status:
   inactive: "неактивна"
   stayed: "відкладена (очікує)"
   lifted: "знята: {actor} ({kind})"
+  expired: "минула"
+  suspended: "умовна"
 
 duration:
   permanent: "назавжди"
@@ -176,9 +178,10 @@ appeal:
   accepted: "{prefix}&#79FFB0Апеляцію &#E8EEF0#{id}&#79FFB0 задоволено &8· санкцію знято"
   denied: "{prefix}&#7C93A0Апеляцію &#E8EEF0#{id}&#7C93A0 відхилено"
   lift-reason: "апеляцію задоволено"
+  decided-subject: "{prefix}&#8AFFEBВашу апеляцію &#E8EEF0#{appeal} &#7C93A0{verdict} &8· &#8AA6B0{reason}"
   status:
-    accepted: "задоволено"
-    denied: "відхилено"
+    accepted: "&#79FFB0задоволено"
+    denied: "&#FF7A7Aвідхилено"
 
 appeals:
   header: "{prefix}&#8AFFEB&lАпеляції в Очікуванні &#7C93A0(всього {total} · стор. {page}/{pages})"
@@ -235,6 +238,7 @@ error:
   enforce-failed: "{prefix}&#FF7A7AНе вдалося застосувати &8· &#C9D6DB{error}"
   command: "{prefix}&#FF7A7AПомилка команди &8· &#C9D6DB{error}"
   weave-parent-not-found: "{prefix}&#FF7A7AНе вдалося застосувати &8· &#C9D6DBбатьківську справу #{id} не знайдено"
+  unknown-target: "{prefix}&#FF7A7AЦіль не знайдено &8· &#C9D6DBакаунт для '{target}' не розв'язано"
 
 parse:
   unterminated-quote: "{prefix}&#FF7A7AПомилка розбору &8· &#C9D6DBНезакриті лапки"
@@ -288,17 +292,52 @@ fingerprint:
   no-match: "&#79FFB0  Збігів немає"
   match: "&#FFC061  Збіг &8· бан={banned} оцінка={score} сигналів={signals}"
   not-online: "{prefix}&#FF7A7AГравець не в мережі &8· &#E8EEF0{name}"
+  unknown-account: "{prefix}&#FF7A7AАкаунт не знайдено &8· &#E8EEF0{name}"
+  no-alert: "{prefix}&#7C93A0Для &#E8EEF0{name}&#7C93A0 немає зафіксованого попередження про обхід"
+  adjudicated: "{prefix}&#79FFB0Попередження для &#E8EEF0{name}&#79FFB0 розібрано: {verdict}"
+  exempted: "{prefix}&#79FFB0Акаунти &#E8EEF0{first}&#79FFB0 та &#E8EEF0{second}&#79FFB0 позначено як різних людей"
+  unexempted: "{prefix}&#7C93A0Позначку про різних людей між &#E8EEF0{first}&#7C93A0 та &#E8EEF0{second}&#7C93A0 знято"
+  not-exempt: "{prefix}&#7C93A0Позначки між &#E8EEF0{first}&#7C93A0 та &#E8EEF0{second}&#7C93A0 немає"
+  exempt-self: "{prefix}&#FF7A7AАкаунт не можна позначити відмінним від самого себе"
+  verdict:
+    match: "&#FF7A7Aпідтверджений обхід"
+    distinct: "&#79FFB0різні люди"
 
 alam:
   list:
     header: "{prefix}&#8AFFEB&lАвтомати &8· &#E8EEF0{count} правил(о)"
     entry: "&8  &#8AFFEB{automaton}&8.&#E8EEF0{rule} &8· на &#B8C6CE{event} &8· {stages} стадій"
+    entry-tripped: "&8  &#8AFFEB{automaton}&8.&#E8EEF0{rule} &8· на &#B8C6CE{event} &8· {stages} стадій &#FF7A7A[розімкнено]"
   sim:
     header: "{prefix}&#FFD479&lСимуляція &8· &#B8C6CE{kind} &8· &#E8EEF0{subject}"
     fire: "&#79FFB0  ✔ спрацювало б &8· &#8AFFEB{automaton}&8.&#E8EEF0{rule}"
     skip: "&#7C93A0  ✘ &#8AFFEB{automaton}&8.&#E8EEF0{rule} &8· {decision}"
     empty: "&#7C93A0  жодне правило не спрацює"
     unknown-kind: "{prefix}&#FF7A7AНевідомий тип події &8· &#E8EEF0{kind}"
+  rearm:
+    done: "{prefix}&#79FFB0Автомат перезведено &8· &#8AFFEB{automaton}"
+    not-tripped: "{prefix}&#7C93A0Автомат &#8AFFEB{automaton}&#7C93A0 не розімкнено"
+    all: "{prefix}&#79FFB0Перезведено автоматів: &#E8EEF0{count}"
+
+# ==========================================================================
+# СТРОКИ ЗБЕРІГАННЯ
+# ==========================================================================
+
+prune:
+  disabled: "{prefix}&#7C93A0Очищення за строками зберігання вимкнено в конфігурації"
+  preview:
+    - "{prefix}&#8AFFEB&lСтроки Зберігання &8(днів, 0 = безстроково)"
+    - "&#7C93A0  Сигнали      &#E8EEF0{signals}"
+    - "&#7C93A0  Стенограми   &#E8EEF0{transcripts}"
+    - "&#7C93A0  Сесії        &#E8EEF0{sessions}"
+    - "&#7C93A0  Аудит        &#E8EEF0{audit}"
+    - "&#7C93A0  Спрацювання  &#E8EEF0{firings}"
+    - "&#7C93A0  Адреси       &#E8EEF0{addresses}"
+    - "&8  Додайте &#E8EEF0confirm&8 для виконання"
+  done:
+    - "{prefix}&#79FFB0Очищення завершено &8· видалено записів: &#E8EEF0{total}"
+    - "&8  сигнали={signals} стенограми={transcripts} сесії={sessions}"
+    - "&8  аудит={audit} спрацювання={firings} адреси={addresses}"
 
 # ==========================================================================
 # ДІАГНОСТИКА

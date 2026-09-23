@@ -231,6 +231,7 @@ public final class Lexer {
             case '+' -> TokenKind.PLUS;
             case '*' -> TokenKind.STAR;
             case '/' -> TokenKind.SLASH;
+            case '%' -> TokenKind.PERCENT;
             case '-' -> match('>') ? TokenKind.ARROW : TokenKind.MINUS;
             case '=' -> match('>') ? TokenKind.FATARROW
                     : match('=') ? TokenKind.EQEQ : TokenKind.ASSIGN;
@@ -275,14 +276,17 @@ public final class Lexer {
                     : is(start, "false") ? TokenKind.KW_FALSE : null;
             case 6 -> is(start, "schema") ? TokenKind.KW_SCHEMA
                     : is(start, "matrix") ? TokenKind.KW_MATRIX
-                    : is(start, "expand") ? TokenKind.KW_EXPAND : null;
+                    : is(start, "expand") ? TokenKind.KW_EXPAND
+                    : is(start, "select") ? TokenKind.KW_SELECT
+                    : is(start, "import") ? TokenKind.KW_IMPORT : null;
             case 7 -> is(start, "trigger") ? TokenKind.KW_TRIGGER
                     : is(start, "verdict") ? TokenKind.KW_VERDICT : null;
             case 8 -> is(start, "template") ? TokenKind.KW_TEMPLATE
                     : is(start, "override") ? TokenKind.KW_OVERRIDE : null;
             case 9 -> is(start, "condition") ? TokenKind.KW_CONDITION
                     : is(start, "automaton") ? TokenKind.KW_AUTOMATON
-                    : is(start, "transform") ? TokenKind.KW_TRANSFORM : null;
+                    : is(start, "transform") ? TokenKind.KW_TRANSFORM
+                    : is(start, "otherwise") ? TokenKind.KW_OTHERWISE : null;
             default -> null;
         };
     }

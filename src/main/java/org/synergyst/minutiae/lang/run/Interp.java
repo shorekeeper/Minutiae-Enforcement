@@ -4,6 +4,7 @@ import org.synergyst.minutiae.engine.GuardEnvironment;
 import org.synergyst.minutiae.lang.ast.Expr;
 import org.synergyst.minutiae.lang.ast.Pattern;
 import org.synergyst.minutiae.lang.eval.Env;
+import org.synergyst.minutiae.lang.eval.Intrinsics;
 import org.synergyst.minutiae.lang.eval.Value;
 import org.synergyst.minutiae.lang.sem.ElabTables;
 import org.synergyst.minutiae.lang.sem.Symbol;
@@ -22,27 +23,16 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>The interpreter evaluates closure values produced by compile-time
  * normalisation against runtime arguments (event records) and a
  * {@link GuardEnvironment}. It shares the expression semantics of the
- * compile-time evaluator exactly - the same operators, the same absence of
- * implicit coercion, the same short-circuit rules - and differs in precisely
- * two capabilities: the environment built-ins ({@code precedent},
- * {@code fingerprint_score}, {@code is_online}, {@code now}) are dispatched
- * to the live environment, and template instantiations reachable from a
- * closure body are performed on demand against the elaborated template store,
- * memoised per canonical argument key.
+ * compile-time evaluator exactly, differing in precisely two capabilities: the
+ * environment built-ins are dispatched to the live environment, and template
+ * instantiations reachable from a closure body are performed on demand
+ * against the elaborated template store, memoised per canonical argument key.
  *
- * <p>Every dynamic failure - an arithmetic fault, an invalid text pattern, an
- * unmatched subject - raises the preallocated stackless {@link Failure}
- * sentinel. Callers on the guard path treat a failure as an unsatisfied
- * guard; callers on the verdict path treat it as a non-firing. No throwable
- * other than {@code Failure} escapes an evaluation entry point for any input
- * that passed compilation.
- *
- * <h2>Value representation at runtime</h2>
- * <p>Event facts are presented as ordinary record values whose shapes are
- * derived from the event catalogue, so field access requires no special
- * path. Account values are represented as text values carrying the canonical
- * UUID string; no operation of the language distinguishes the
- * representation, and the environment built-ins decode it at the boundary.
+ * <p>Every dynamic failure raises the preallocated stackless {@link Failure}
+ * sentinel. Callers on the guard path treat a failure as an unsatisfied guard;
+ * callers on the verdict path treat it as a non-firing. No throwable other
+ * than {@code Failure} escapes an evaluation entry point for any input that
+ * passed compilation.
  *
  * <h2>Threading</h2>
  * <p>Evaluation allocates only small frame objects and is reentrant. The
@@ -115,8 +105,7 @@ public final class Interp {
      *
      * @param verdict the verdict closure
      * @param args    event record arguments, one per declared event
-     * @param env     the live guard environment, used only for {@code now()}
-     *                reachable through composed pure values
+     * @param env     the live guard environment
      * @return the sanction descriptor record
      * @throws Failure on any evaluation fault
      */
@@ -140,9 +129,6 @@ public final class Interp {
         try {
             return switch (fn) {
                 case Value.ClosureV cl -> {
-                    // Bind parameters in a child of the captured environment;
-                    // the captured chain reaches the compile-time globals, so
-                    // constants and transforms resolve with no extra table.
                     final Env frame = cl.env().child(args.size());
                     for (int i = 0; i < cl.params().size(); i++) {
                         frame.bind(cl.params().get(i), args.get(i));
@@ -216,6 +202,8 @@ public final class Interp {
             case Expr.Lambda lam -> new Value.ClosureV(lam.params(), lam.body(), env,
                     (org.synergyst.minutiae.lang.types.Type.Func) tables.typeOf.get(lam));
             case Expr.Match m -> evalMatch(m, env, f);
+            case Expr.Select s -> evalSelect(s, env, f);
+            case Expr.Where w -> evalWhere(w, env, f);
             case Expr.Binary b -> evalBinary(b, env, f);
             case Expr.Unary u -> evalUnary(u, env, f);
             case Expr.With w -> evalWith(w, env, f);
@@ -223,9 +211,8 @@ public final class Interp {
     }
 
     private Value evalName(final Expr.NameRef n, final Env env) {
-        // Built-in functions carry no environment binding; everything else -
-        // locals, parameters, constants, transforms - resolves through the
-        // lexical chain captured at closure creation.
+        // Built-in functions carry no environment binding; everything else
+        // resolves through the lexical chain captured at closure creation.
         if (tables.refOf.get(n) instanceof Symbol.BuiltinFn fn) {
             return new Value.BuiltinV(fn.name(), fn.type());
         }
@@ -265,6 +252,19 @@ public final class Interp {
     }
 
     private Value evalCall(final Expr.Call c, final Env env, final Frame f) {
+        // Intrinsic application.
+        if (c.callee() instanceof Expr.NameRef n
+                && tables.refOf.get(n) instanceof Symbol.IntrinsicSym in) {
+            final List<Value> args = new ArrayList<>(c.args().size());
+            for (final Expr arg : c.args()) {
+                args.add(eval(arg, env, f));
+            }
+            try {
+                return Intrinsics.apply(in.intrinsic(), args, (fn, xs) -> apply(fn, xs, f));
+            } catch (final Intrinsics.Fault fault) {
+                throw new Failure(fault.getMessage());
+            }
+        }
         // Positional variant construction is a value build, not a call.
         if (c.callee() instanceof Expr.PathRef p
                 && tables.refOf.get(p) instanceof Symbol.CtorSym ctor
@@ -291,7 +291,6 @@ public final class Interp {
         if (!(tables.refOf.get(i) instanceof Symbol.TemplateSym tpl)) {
             throw new Failure("unresolved template instantiation");
         }
-        // Arguments are pure by elaboration; evaluate and derive the memo key.
         final List<Value> args = new ArrayList<>(i.args().size());
         final StringBuilder keyB = new StringBuilder(32);
         for (final Expr arg : i.args()) {
@@ -306,13 +305,10 @@ public final class Interp {
         if (cached != null) {
             return cached;
         }
-        // Parameters bind over the closure's lexical chain so the template
-        // body sees the same globals it was elaborated against.
         final Env frame = env.child(args.size());
         for (int k = 0; k < tpl.params().size(); k++) {
             frame.bind(tpl.params().get(k).name(), args.get(k));
         }
-        // Primary constraints govern every instantiation, specialised or not.
         for (final Expr constraint : tpl.constraints()) {
             final Value v = eval(constraint, frame, f);
             if (!(v instanceof Value.BoolV b) || !b.value()) {
@@ -330,12 +326,19 @@ public final class Interp {
         for (final Symbol.TemplateSym.Spec spec : tpl.specs()) {
             boolean matches = true;
             for (int k = 0; k < spec.args().size() && matches; k++) {
-                if (spec.args().get(k) instanceof Symbol.TemplateSym.GivenArg g) {
-                    // Fixed arguments are constant expressions; evaluating
-                    // them under the current chain is sound because they
-                    // reference globals only.
-                    matches = Value.equal(eval(g.value(), env, f), args.get(k));
-                }
+                matches = switch (spec.args().get(k)) {
+                    case Symbol.TemplateSym.AnyArg ignored -> true;
+                    case Symbol.TemplateSym.GivenArg g ->
+                            Value.equal(eval(g.value(), env, f), args.get(k));
+                    case Symbol.TemplateSym.RangeArg r -> {
+                        try {
+                            yield Intrinsics.compareOrdered(eval(r.lo(), env, f), args.get(k)) <= 0
+                                    && Intrinsics.compareOrdered(args.get(k), eval(r.hi(), env, f)) <= 0;
+                        } catch (final Intrinsics.Fault fault) {
+                            throw new Failure(fault.getMessage());
+                        }
+                    }
+                };
             }
             if (matches) {
                 return spec.body();
@@ -345,7 +348,7 @@ public final class Interp {
     }
 
     // ------------------------------------------------------------------
-    // Constructions, match, operators
+    // Constructions, control flow, operators
     // ------------------------------------------------------------------
 
     private Value evalRecordLit(final Expr.RecordLit lit, final Env env, final Frame f) {
@@ -370,8 +373,6 @@ public final class Interp {
                 yield new Value.VariantV(v.sum(), v.ctor().name(), List.copyOf(ordered));
             }
             case ElabTables.StepC s -> new Value.StepV(s.type().event(), byName.get("guard"));
-            // A rule construction cannot occur inside a guard or verdict body
-            // by typing; reaching it here is an internal inconsistency.
             case ElabTables.RuleC ignored ->
                     throw new Failure("rule construction in a runtime body");
         };
@@ -392,12 +393,14 @@ public final class Interp {
     private Value evalMatch(final Expr.Match m, final Env env, final Frame f) {
         final Value subject = eval(m.subject(), env, f);
         for (final Expr.Arm arm : m.arms()) {
-            if (matches(arm.pattern(), subject)) {
-                return eval(arm.body(), env, f);
+            if (!matches(arm.pattern(), subject)) {
+                continue;
             }
+            if (arm.guard() != null && !((Value.BoolV) eval(arm.guard(), env, f)).value()) {
+                continue;
+            }
+            return eval(arm.body(), env, f);
         }
-        // Exhaustiveness was proven at elaboration over the subject's type;
-        // an unmatched value indicates internal inconsistency, not user error.
         throw new Failure("no match arm accepted the subject");
     }
 
@@ -412,8 +415,24 @@ public final class Interp {
         };
     }
 
+    private Value evalSelect(final Expr.Select s, final Env env, final Frame f) {
+        for (final Expr.Branch b : s.branches()) {
+            if (((Value.BoolV) eval(b.cond(), env, f)).value()) {
+                return eval(b.body(), env, f);
+            }
+        }
+        return eval(s.otherwise(), env, f);
+    }
+
+    private Value evalWhere(final Expr.Where w, final Env env, final Frame f) {
+        final Env frame = env.child(w.bindings().size());
+        for (final Expr.Binding b : w.bindings()) {
+            frame.bind(b.name(), eval(b.value(), frame, f));
+        }
+        return eval(w.body(), frame, f);
+    }
+
     private Value evalBinary(final Expr.Binary b, final Env env, final Frame f) {
-        // Short-circuit forms evaluate the right operand conditionally.
         switch (b.op()) {
             case AND -> {
                 if (!((Value.BoolV) eval(b.left(), env, f)).value()) {
@@ -450,6 +469,13 @@ public final class Interp {
             case SUB -> arith(l, r, '-');
             case MUL -> multiply(l, r);
             case DIV -> divide(l, r);
+            case MOD -> {
+                final long d = ((Value.IntV) r).value();
+                if (d == 0L) {
+                    throw new Failure("division by zero");
+                }
+                yield new Value.IntV(((Value.IntV) l).value() % d);
+            }
             case AND, OR -> throw new Failure("unreachable");
         };
     }
@@ -457,13 +483,9 @@ public final class Interp {
     private static boolean compare(final Value l, final Value r,
                                    final org.synergyst.minutiae.lang.ast.BinOp op) {
         final int c;
-        if (l instanceof Value.IntV a && r instanceof Value.IntV b) {
-            c = Long.compare(a.value(), b.value());
-        } else if (l instanceof Value.RealV a && r instanceof Value.RealV b) {
-            c = Double.compare(a.value(), b.value());
-        } else if (l instanceof Value.DurV a && r instanceof Value.DurV b) {
-            c = Long.compare(a.value().millis(), b.value().millis());
-        } else {
+        try {
+            c = Intrinsics.compareOrdered(l, r);
+        } catch (final Intrinsics.Fault fault) {
             throw new Failure("incomparable values");
         }
         return switch (op) {

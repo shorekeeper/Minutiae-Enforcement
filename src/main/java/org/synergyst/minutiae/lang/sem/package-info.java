@@ -27,6 +27,8 @@
  * {@code E025} unknown event; {@code E028} inadmissible template parameter
  * type; {@code E032} type does not support equality; {@code E033} untyped
  * empty list; {@code E035} constructor requires arguments; {@code E036} name
- * is not a value; {@code E037} expression is not callable.
+ * is not a value; {@code E037} expression is not callable; {@code E039}
+ * unresolved import reached elaboration; {@code E041} intrinsic operand type;
+ * {@code E042} range specialisation over an unordered parameter type.
  */
 package org.synergyst.minutiae.lang.sem;

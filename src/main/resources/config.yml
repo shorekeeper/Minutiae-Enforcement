@@ -52,7 +52,11 @@ broadcast:
   lift: true
 
 storage:
-  # Backend selector. Supported: SQLITE. Reserved: MYSQL.
+  # Backend selector: SQLITE or MYSQL. The MYSQL backend serves MySQL and
+  # MariaDB and requires the com.mysql:mysql-connector-j artefact on the
+  # runtime classpath. Multi-server deployments require MYSQL: the network
+  # layer propagates effects through the shared backend, which a file-backed
+  # database cannot provide across processes.
   driver: SQLITE
 
   sqlite:
@@ -60,14 +64,52 @@ storage:
     # an absolute path is supplied.
     file: minutiae.db
 
+  mysql:
+    host: 127.0.0.1
+    port: 3306
+    database: minutiae
+    user: minutiae
+    password: ""
+    # Driver properties appended to the connection URL, ampersand-separated.
+    properties: "useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8"
+
   pool:
     # Maximum number of physical JDBC connections held by the pool.
     max-connections: 4
     # Connection acquisition timeout in milliseconds. A borrow attempt that
     # exceeds this bound fails deterministically instead of blocking forever.
     acquire-timeout-ms: 5000
-    # SQLite busy_timeout applied per connection, in milliseconds.
+    # Lock-wait bound applied per connection, in milliseconds.
     busy-timeout-ms: 5000
+    # Probe a connection before handing it out and replace it when the probe
+    # fails. Required on network-backed backends, whose server-side idle
+    # timeout silently closes long-lived connections.
+    validate-on-borrow: true
+
+  # ------------------------------------------------------------------------
+  # Data retention. Horizons bound the age of derived and observational rows.
+  # Authoritative sanction, appeal, and rule records are never pruned. A
+  # horizon of zero disables pruning of its table. Disabled by default: an
+  # operator must choose a retention policy deliberately.
+  # ------------------------------------------------------------------------
+  retention:
+    enabled: false
+    # Prune period in minutes.
+    interval-minutes: 360
+    # Fingerprint signals, by owning sanction age.
+    signal-days: 365
+    # Chat transcripts, by owning sanction age.
+    transcript-days: 90
+    # Closed session intervals, by login time.
+    session-days: 180
+    # Audit entries, by entry time.
+    audit-days: 730
+    # Automaton firings, by firing time.
+    firing-days: 90
+    # Address history, by last-seen time.
+    address-days: 365
+    # Rows affected per deletion statement on backends that bound deletion.
+    batch-rows: 5000
 
 boot:
   # Emit high-resolution timestamped diagnostics for each boot stage.
@@ -139,8 +181,10 @@ fingerprint:
   # Master switch. When false, no signals are captured and no login is scored.
   enabled: true
 
-  # Aggregate weight at or above which a login is flagged as probable evasion.
-  threshold: 0.7
+  # Upper bound, in milliseconds, on the time a login waits for its evasion
+  # assessment. An assessment that exceeds the bound is abandoned for that
+  # login and the connection proceeds unscored.
+  assess-timeout-ms: 1500
 
   weights:
     ip-full: 0.5
@@ -165,12 +209,16 @@ fingerprint:
   #                        reliability estimate before use.
   #   weight-cap-bits    : bound on the evidence any single signal may add.
   #   flag-threshold     : posterior probability at which a login is flagged.
+  #   datacenter-attenuation : factor applied to address evidence, in both
+  #                        directions, when the connecting address belongs
+  #                        to a hosting or proxy network.
   # ------------------------------------------------------------------------
   evidence:
     prior-evasion-rate: 0.001
     shrinkage-z: 0.8
     weight-cap-bits: 12.0
     flag-threshold: 0.90
+    datacenter-attenuation: 0.3
 
   # ------------------------------------------------------------------------
   # Network classification. Longest-prefix CIDR catalogue labelling addresses
@@ -286,6 +334,9 @@ alam:
   throttle:
     # Maximum firings per automaton per minute before it self-mutes.
     per-minute: 30
+    # Breaker cooldown in seconds. Zero holds the breaker open until an
+    # explicit '/alam rearm'.
+    cooldown-seconds: 300
   system:
     # Staff-attribution name recorded on automatically issued sanctions.
     name: SYSTEM
@@ -317,11 +368,33 @@ web:
   enabled: true
   bind: 127.0.0.1
   port: 8787
+
+  # Each token maps to a named operator and a role. The name is recorded
+  # against every action the session performs, so a panel action is
+  # attributable to a person rather than to a permission class. A token
+  # without a name is accepted and reported at boot, but its actions are
+  # attributed to the role alone.
   tokens:
     - token: "change-me-read"
+      name: "auditor"
       role: read
     - token: "change-me-write"
+      name: "duty-officer"
       role: write
+
+  # Permitted request origins for mutating endpoints. An empty list admits
+  # same-origin requests only, which is correct for a directly-served panel.
+  # Add an entry when the panel is served through a reverse proxy under a
+  # different origin.
+  allowed-origins: []
+
+  login:
+    # Failed authentications tolerated per client address within the window.
+    max-attempts: 5
+    # Attempt-counting window in seconds.
+    window-seconds: 300
+    # Refusal duration once the threshold is reached, in seconds.
+    lockout-seconds: 900
 
 # ==========================================================================
 # Chat transcript capture.

@@ -18,7 +18,7 @@ public enum ChannelType {
     WEBHOOK;
 
     /**
-     * Parses a channel type by name, case-insensitively.
+     * Parses a channel type by name, case-insensitively under the root locale.
      *
      * @param raw the type name
      * @return the type, or null when unrecognised
@@ -27,7 +27,7 @@ public enum ChannelType {
         if (raw == null) {
             return null;
         }
-        final String s = raw.trim().toUpperCase();
+        final String s = raw.trim().toUpperCase(java.util.Locale.ROOT);
         for (final ChannelType t : values()) {
             if (t.name().equals(s)) {
                 return t;

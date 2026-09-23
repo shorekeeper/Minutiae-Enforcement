@@ -22,7 +22,8 @@
  * zero; {@code V006} integer overflow; {@code V008} invalid duration
  * arithmetic; {@code V012} evaluation depth exceeded; {@code V013} value is
  * not applicable; {@code V015} invalid text pattern; {@code V016} duplicate
- * layout key; {@code V017} duplicate automaton member; {@code W001} override
- * removed no inherited rule.
+ * layout key; {@code V017} duplicate automaton member; {@code V018} substring
+ * bounds; {@code V019} non-finite real; {@code W001} override removed no
+ * inherited rule.
  */
 package org.synergyst.minutiae.lang.eval;

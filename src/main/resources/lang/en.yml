@@ -32,6 +32,8 @@ status:
   inactive: "inactive"
   stayed: "stayed (pending)"
   lifted: "lifted by {actor} ({kind})"
+  expired: "expired"
+  suspended: "suspended sentence"
 
 duration:
   permanent: "permanent"
@@ -173,9 +175,10 @@ appeal:
   accepted: "{prefix}&#79FFB0Appeal &#E8EEF0#{id}&#79FFB0 accepted &8· sanction lifted"
   denied: "{prefix}&#7C93A0Appeal &#E8EEF0#{id}&#7C93A0 denied"
   lift-reason: "appeal accepted"
+  decided-subject: "{prefix}&#8AFFEBYour appeal &#E8EEF0#{appeal} &#7C93A0was {verdict} &8· &#8AA6B0{reason}"
   status:
-    accepted: "accepted"
-    denied: "denied"
+    accepted: "&#79FFB0accepted"
+    denied: "&#FF7A7Adenied"
 
 appeals:
   header: "{prefix}&#8AFFEB&lPending Appeals &#7C93A0({total} total · page {page}/{pages})"
@@ -216,7 +219,7 @@ notify:
   lift: "{prefix}&#8AFFEB[Notify] {rank} &#E8EEF0{staff} &#7C93A0lifted &#E8EEF0#{id} &8({kind}) &#7C93A0on &#E8EEF0{target} &8· &#8AFFEB{measure}"
   summary: "{prefix}&#8AFFEB[Notify] {rank} &#E8EEF0{staff} &#8AFFEB{measure} &#7C93A0on &#E8EEF0{target} &8({rule}) &#FFD479{duration} &8· {reason}"
   appeal: "{prefix}&#8AFFEB[Appeal] &#E8EEF0{player} &#7C93A0appealed sanction &#E8EEF0#{id} &8(appeal #{appeal}) &8· &#8AA6B0{text}"
-  appeal-decision: "{prefix}&#8AFFEB[Appeal] &#7C93A0Appeal &#E8EEF0#{appeal} &8(sanction #{id}) &#7C93A0was {verdict} by &#E8EEF0{reviewer}"
+  appeal-decision: "{prefix}&#8AFFEB[Appeal] &#7C93A0Appeal &#E8EEF0#{appeal} &8(sanction #{id}) &#7C93A0was {verdict} &#7C93A0by &#E8EEF0{reviewer}"
   review: "{prefix}&#8AFFEB[Review] &#7C93A0Sanction &#E8EEF0#{id} &8({measure} by {staff}) &#7C93A0is due for review"
   unlift: "{prefix}&#8AFFEB[Notify] &#E8EEF0{staff} &#7C93A0reinstated &#E8EEF0#{id} &#7C93A0on &#E8EEF0{target}"
   bulk-lift: "{prefix}&#8AFFEB[Notify] &#E8EEF0{staff} &#7C93A0bulk-vacated &#E8EEF0{count}&#7C93A0 sanction(s) for '&#E8EEF0{value}&#7C93A0'"
@@ -232,6 +235,7 @@ error:
   enforce-failed: "{prefix}&#FF7A7AEnforcement Failed &8· &#C9D6DB{error}"
   command: "{prefix}&#FF7A7ACommand Error &8· &#C9D6DB{error}"
   weave-parent-not-found: "{prefix}&#FF7A7AEnforcement Failed &8· &#C9D6DBWeave parent #{id} not found"
+  unknown-target: "{prefix}&#FF7A7AUnknown Target &8· &#C9D6DBNo account resolves for '{target}'"
 
 parse:
   unterminated-quote: "{prefix}&#FF7A7AParse Error &8· &#C9D6DBUnterminated quote"
@@ -285,17 +289,52 @@ fingerprint:
   no-match: "&#79FFB0  No evasion match"
   match: "&#FFC061  Match &8· banned={banned} score={score} signals={signals}"
   not-online: "{prefix}&#FF7A7APlayer not online &8· &#E8EEF0{name}"
+  unknown-account: "{prefix}&#FF7A7AUnknown account &8· &#E8EEF0{name}"
+  no-alert: "{prefix}&#7C93A0No evasion alert on record for &#E8EEF0{name}"
+  adjudicated: "{prefix}&#79FFB0Alert for &#E8EEF0{name}&#79FFB0 adjudicated as {verdict}"
+  exempted: "{prefix}&#79FFB0Accounts &#E8EEF0{first}&#79FFB0 and &#E8EEF0{second}&#79FFB0 marked as distinct persons"
+  unexempted: "{prefix}&#7C93A0Distinct-person marking between &#E8EEF0{first}&#7C93A0 and &#E8EEF0{second}&#7C93A0 removed"
+  not-exempt: "{prefix}&#7C93A0No distinct-person marking exists between &#E8EEF0{first}&#7C93A0 and &#E8EEF0{second}"
+  exempt-self: "{prefix}&#FF7A7AAn account cannot be marked distinct from itself"
+  verdict:
+    match: "&#FF7A7Aa confirmed match"
+    distinct: "&#79FFB0distinct persons"
 
 alam:
   list:
     header: "{prefix}&#8AFFEB&lAutomata &8· &#E8EEF0{count} rule(s)"
     entry: "&8  &#8AFFEB{automaton}&8.&#E8EEF0{rule} &8· on &#B8C6CE{event} &8· {stages} stage(s)"
+    entry-tripped: "&8  &#8AFFEB{automaton}&8.&#E8EEF0{rule} &8· on &#B8C6CE{event} &8· {stages} stage(s) &#FF7A7A[tripped]"
   sim:
     header: "{prefix}&#FFD479&lSimulate &8· &#B8C6CE{kind} &8· &#E8EEF0{subject}"
     fire: "&#79FFB0  ✔ would fire &8· &#8AFFEB{automaton}&8.&#E8EEF0{rule}"
     skip: "&#7C93A0  ✘ &#8AFFEB{automaton}&8.&#E8EEF0{rule} &8· {decision}"
     empty: "&#7C93A0  no rule would fire"
     unknown-kind: "{prefix}&#FF7A7AUnknown event kind &8· &#E8EEF0{kind}"
+  rearm:
+    done: "{prefix}&#79FFB0Breaker rearmed &8· &#8AFFEB{automaton}"
+    not-tripped: "{prefix}&#7C93A0Automaton &#8AFFEB{automaton}&#7C93A0 is not tripped"
+    all: "{prefix}&#79FFB0Rearmed &#E8EEF0{count}&#79FFB0 breaker(s)"
+
+# ==========================================================================
+# RETENTION
+# ==========================================================================
+
+prune:
+  disabled: "{prefix}&#7C93A0Retention pruning is disabled in configuration"
+  preview:
+    - "{prefix}&#8AFFEB&lRetention Horizons &8(days, 0 = never)"
+    - "&#7C93A0  Signals      &#E8EEF0{signals}"
+    - "&#7C93A0  Transcripts  &#E8EEF0{transcripts}"
+    - "&#7C93A0  Sessions     &#E8EEF0{sessions}"
+    - "&#7C93A0  Audit        &#E8EEF0{audit}"
+    - "&#7C93A0  Firings      &#E8EEF0{firings}"
+    - "&#7C93A0  Addresses    &#E8EEF0{addresses}"
+    - "&8  Append &#E8EEF0confirm&8 to execute"
+  done:
+    - "{prefix}&#79FFB0Prune complete &8· &#E8EEF0{total}&#79FFB0 row(s) removed"
+    - "&8  signals={signals} transcripts={transcripts} sessions={sessions}"
+    - "&8  audit={audit} firings={firings} addresses={addresses}"
 
 # ==========================================================================
 # DIAGNOSTICS & CHECKS

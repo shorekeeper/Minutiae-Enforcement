@@ -22,63 +22,70 @@ import org.synergyst.minutiae.log.KernelLogger;
 import org.synergyst.minutiae.message.Arg;
 import org.synergyst.minutiae.message.MessageKey;
 import org.synergyst.minutiae.message.MessageService;
+import org.synergyst.minutiae.notify.NotificationService;
 import org.synergyst.minutiae.resolve.ResolveException;
 import org.synergyst.minutiae.resolve.ResolvedSanction;
 import org.synergyst.minutiae.resolve.SanctionResolver;
+import org.synergyst.minutiae.storage.FiringRow;
 import org.synergyst.minutiae.storage.Storage;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
  * Dispatch engine binding armed rule plans to platform events.
  *
- * <p>At construction the engine indexes every armed rule under each event
- * kind its trigger observes: an atomic or repeated rule under its single
- * event, a sequence rule under the kind of every step. On each incoming
- * event the engine gates every candidate and fires those that pass.
+ * <p>At construction the engine indexes every armed rule under each event kind
+ * its trigger observes: an atomic or repeated rule under its single event, a
+ * sequence rule under the kind of every step. On each incoming event the engine
+ * gates every candidate and fires those that pass.
  *
  * <h2>Gating</h2>
- * <p>An automaton present in the self-mute set is rejected outright. An
- * atomic trigger requires only a passing guard. A repeated trigger requires a
- * passing guard on each occurrence and fires when the recurrence window
- * reaches its threshold within its span, accrued per partition. A sequence
- * trigger advances a per-partition partial match whose step admission is
- * decided by the plan's step-guard closures; only completion fires. A firing
- * that survives its trigger consumes one unit of the owning automaton's
- * per-minute throttle; saturating the throttle self-mutes the automaton,
- * bounding the blast radius of a misbehaving definition.
+ * <p>An automaton whose breaker is open is rejected outright. An atomic
+ * trigger requires only a passing guard. A repeated trigger requires a passing
+ * guard on each occurrence and fires when the recurrence window reaches its
+ * threshold within its span, accrued per partition. A sequence trigger advances
+ * a per-partition partial match whose step admission is decided by the plan's
+ * step-guard closures; only completion fires. A firing that survives its
+ * trigger consumes one unit of the owning automaton's per-minute throttle;
+ * saturating the throttle opens the automaton's breaker for the configured
+ * cooldown, bounding the blast radius of a misbehaving definition without
+ * requiring a restart to recover.
  *
  * <h2>Sequence fact capture</h2>
- * <p>A sequence rule's guard and verdict observe every participating event,
- * not only the completing one. The engine therefore captures the facts of
- * each admitted step per partition, synchronising the capture list with the
- * tracker by observing its step index around each advance: an advance
- * appends, a restart replaces, a completion drains the list and supplies the
- * full argument vector. Capture entries are reclaimed by an amortised sweep
- * that drops partitions whose tracker holds no partial match.
+ * <p>A sequence rule's guard and verdict observe every participating event, not
+ * only the completing one. The engine captures the facts of each admitted step
+ * per partition, synchronising the capture list with the transition the tracker
+ * reports: an advance appends, a restart replaces, a completion drains the list
+ * and supplies the full argument vector. Capture entries are reclaimed by an
+ * amortised sweep that drops partitions whose tracker holds no partial match.
  *
  * <h2>Firing</h2>
  * <p>The rule guard is applied to the full argument vector; a guard fault is
  * absorbed as an unsatisfied guard. The verdict is then applied, yielding a
- * total sanction descriptor, which is materialised onto the command surface
- * and driven through the shared resolver and executor under the system
- * actor's permission predicate. An automaton that is not armed, and any
- * descriptor carrying the forced dry-run term, is evaluated in dry-run.
- * Every non-simulated firing appends an audit entry.
+ * total sanction descriptor, which is materialised onto the command surface and
+ * driven through the shared resolver and executor under the system actor's
+ * permission predicate. An automaton that is not armed, and any descriptor
+ * carrying the forced dry-run term, is evaluated in dry-run. Every non-simulated
+ * firing appends an audit entry.
  *
  * <h2>Threading</h2>
- * <p>{@link #handle} is invoked from platform event threads (the main thread
- * for most kinds, the asynchronous chat thread for chat). Tracking structures
- * are backed by concurrent maps; guard evaluation reads only cached
- * environment values and performs no I/O on the calling thread. Firing
- * delegates persistence and reporting to the executor, which marshals
- * player-facing work to the main thread itself.
+ * <p>{@link #handle} is invoked from platform event threads: the main thread
+ * for most kinds, the asynchronous chat thread for chat. Every tracking
+ * structure is concurrent and every per-partition mutation is confined under a
+ * partition monitor, so a sequence rule indexed under two event kinds is
+ * advanced safely from both. Guard evaluation reads only cached environment
+ * values and performs no I/O on the calling thread. Firing delegates
+ * persistence and reporting to the executor, which marshals player-facing work
+ * to the main thread itself.
  */
 public final class DispatchEngine {
 
@@ -88,6 +95,7 @@ public final class DispatchEngine {
     private final SanctionResolver resolver;
     private final SanctionExecutor executor;
     private final MessageService messages;
+    private final NotificationService notifications;
     private final Storage storage;
     private final SafetyConfig safety;
     private final GuardEnvironment env;
@@ -96,11 +104,19 @@ public final class DispatchEngine {
     private final Throttle throttle;
     private final WindowTracker windows = new WindowTracker();
     private final SequenceTracker sequences = new SequenceTracker();
-    private final Set<String> muted = ConcurrentHashMap.newKeySet();
     private final Map<String, List<EventFacts>> captures = new ConcurrentHashMap<>(64);
-    private int captureOps;
+    private final AtomicInteger captureOps = new AtomicInteger();
+
+    /**
+     * Breaker registry: automaton name to the epoch millisecond at which its
+     * cooldown lapses. {@link Long#MAX_VALUE} denotes a breaker held open until
+     * an explicit rearm, which is the configured behaviour when the cooldown is
+     * zero.
+     */
+    private final Map<String, Long> tripped = new ConcurrentHashMap<>(8);
 
     private final Map<EventKind, List<ArmedRule>> index = new EnumMap<>(EventKind.class);
+    private final Map<String, List<ArmedRule>> byAutomaton = new ConcurrentHashMap<>(8);
     private final int ruleCount;
 
     public DispatchEngine(final KernelLogger log,
@@ -108,6 +124,7 @@ public final class DispatchEngine {
                           final SanctionResolver resolver,
                           final SanctionExecutor executor,
                           final MessageService messages,
+                          final NotificationService notifications,
                           final Storage storage,
                           final SafetyConfig safety,
                           final GuardEnvironment env,
@@ -116,6 +133,7 @@ public final class DispatchEngine {
         this.resolver = resolver;
         this.executor = executor;
         this.messages = messages;
+        this.notifications = notifications;
         this.storage = storage;
         this.safety = safety;
         this.env = env;
@@ -126,6 +144,7 @@ public final class DispatchEngine {
             for (final EventKind kind : rule.plan().eventKinds()) {
                 index.computeIfAbsent(kind, k -> new ArrayList<>()).add(rule);
             }
+            byAutomaton.computeIfAbsent(rule.automaton(), k -> new ArrayList<>()).add(rule);
         }
         this.ruleCount = rules.size();
     }
@@ -150,11 +169,11 @@ public final class DispatchEngine {
             switch (outcome.decision()) {
                 case PASS -> fire(rule, outcome.args(), facts, false, sink.get());
                 case THROTTLED -> log.warn("dispatch",
-                        "automaton '%s' self-muted after exceeding %d firing(s)/min",
+                        "automaton '%s' breaker opened after exceeding %d firing(s)/min",
                         rule.automaton(), safety.throttlePerMin());
                 case GUARD_ERROR -> log.trace("dispatch",
                         "rule '%s' guard errored; treated as unsatisfied", rule.qualifiedName());
-                case GUARD_FAIL, WINDOW_WAIT, MUTED -> {
+                case GUARD_FAIL, WINDOW_WAIT, TRIPPED -> {
                     // The rule did not fire on this event; no action.
                 }
             }
@@ -165,7 +184,7 @@ public final class DispatchEngine {
      * Simulates an event in forced dry-run and reports the outcome.
      *
      * <p>Every rule is gated without consuming window, sequence, throttle, or
-     * mute state; a passing rule's verdict is resolved and reported through
+     * breaker state; a passing rule's verdict is resolved and reported through
      * the dry-run path without applying an effect.
      *
      * @param facts the synthetic event facts
@@ -213,8 +232,8 @@ public final class DispatchEngine {
 
     private Outcome gate(final ArmedRule rule, final EventFacts facts,
                          final long now, final boolean countFiring) {
-        if (muted.contains(rule.automaton())) {
-            return Outcome.of(FireDecision.MUTED);
+        if (countFiring && isTripped(rule.automaton())) {
+            return Outcome.of(FireDecision.TRIPPED);
         }
         return switch (rule.plan().trigger()) {
             case TriggerPlan.Atomic ignored -> gateSingle(rule, facts, now, countFiring, null);
@@ -255,11 +274,10 @@ public final class DispatchEngine {
         if (!countFiring) {
             // Simulation admits only an event that would complete the sequence:
             // it must satisfy the final step; no partial state is consulted.
-            final TriggerPlan.Sequence.Step last = seq.steps()[seq.steps().length - 1];
-            if (last.kind() != facts.kind()) {
+            final int lastIdx = seq.steps().length - 1;
+            if (seq.steps()[lastIdx].kind() != facts.kind()) {
                 return Outcome.of(FireDecision.WINDOW_WAIT);
             }
-            final int lastIdx = seq.steps().length - 1;
             final Boolean pass = stepGuard(rule, lastIdx, facts);
             if (pass == null) {
                 return Outcome.of(FireDecision.GUARD_ERROR);
@@ -268,43 +286,53 @@ public final class DispatchEngine {
                 return Outcome.of(FireDecision.WINDOW_WAIT);
             }
             // Only the completing argument is real; earlier positions are
-            // presented as the simulated event's facts under each step shape,
-            // which is the closest total rehearsal available without state.
+            // presented as the simulated event's facts under each step shape.
             return new Outcome(FireDecision.PASS, sequenceArgs(rule, List.of(), facts));
         }
 
         final String key = trackKey(rule, seq.part(), facts);
-        final int before = sequences.stepOf(key);
-        final boolean fired = sequences.advance(key, seq.steps().length, seq.withinMs(),
-                facts, (stepIndex, f) -> stepMatches(rule, seq, stepIndex, f), now);
+        final SequenceTracker.Transition transition = sequences.advance(
+                key, seq.steps().length, seq.withinMs(), facts,
+                (stepIndex, f) -> stepMatches(rule, seq, stepIndex, f), now);
         maybeSweepCaptures();
 
-        if (fired) {
-            final List<EventFacts> captured = captures.remove(key);
-            final List<Value> args = sequenceArgs(rule,
-                    captured == null ? List.of() : captured, facts);
-            final Boolean pass = guard(rule, rule.plan().guard(), args);
-            if (pass == null) {
-                return Outcome.of(FireDecision.GUARD_ERROR);
+        switch (transition) {
+            case COMPLETED -> {
+                final List<EventFacts> captured = captures.remove(key);
+                final List<Value> args = sequenceArgs(rule,
+                        captured == null ? List.of() : captured, facts);
+                final Boolean pass = guard(rule, rule.plan().guard(), args);
+                if (pass == null) {
+                    return Outcome.of(FireDecision.GUARD_ERROR);
+                }
+                if (!pass) {
+                    return Outcome.of(FireDecision.GUARD_FAIL);
+                }
+                return throttleGate(rule) ? new Outcome(FireDecision.PASS, args)
+                        : Outcome.of(FireDecision.THROTTLED);
             }
-            if (!pass) {
-                return Outcome.of(FireDecision.GUARD_FAIL);
+            case ADVANCED -> {
+                final List<EventFacts> list = captureList(key);
+                synchronized (list) {
+                    list.add(facts);
+                }
             }
-            return throttleGate(rule) ? new Outcome(FireDecision.PASS, args)
-                    : Outcome.of(FireDecision.THROTTLED);
-        }
-
-        // Synchronise the capture list with the tracker's observed transition.
-        final int after = sequences.stepOf(key);
-        if (after == before + 1) {
-            captures.computeIfAbsent(key, k -> new ArrayList<>(4)).add(facts);
-        } else if (after == 1 && before > 1) {
-            final List<EventFacts> list =
-                    captures.computeIfAbsent(key, k -> new ArrayList<>(4));
-            list.clear();
-            list.add(facts);
+            case RESTARTED -> {
+                final List<EventFacts> list = captureList(key);
+                synchronized (list) {
+                    list.clear();
+                    list.add(facts);
+                }
+            }
+            case IDLE -> {
+                // The event did not participate; capture state is unchanged.
+            }
         }
         return Outcome.of(FireDecision.WINDOW_WAIT);
+    }
+
+    private List<EventFacts> captureList(final String key) {
+        return captures.computeIfAbsent(key, k -> Collections.synchronizedList(new ArrayList<>(4)));
     }
 
     private boolean stepMatches(final ArmedRule rule, final TriggerPlan.Sequence seq,
@@ -320,8 +348,7 @@ public final class DispatchEngine {
         final TriggerPlan.Sequence seq = (TriggerPlan.Sequence) rule.plan().trigger();
         final Value record = EventAdapter.toRecord(facts, rule.plan().eventShapes()[stepIndex]);
         try {
-            return rule.interp().applyGuard(seq.steps()[stepIndex].guard(),
-                    List.of(record), env);
+            return rule.interp().applyGuard(seq.steps()[stepIndex].guard(), List.of(record), env);
         } catch (final Interp.Failure e) {
             return null;
         }
@@ -333,8 +360,15 @@ public final class DispatchEngine {
         final RulePlan plan = rule.plan();
         final int n = plan.eventShapes().length;
         final List<Value> args = new ArrayList<>(n);
+        // The captured list may be mutated concurrently by another partition
+        // writer only in pathological key collision; a snapshot under its
+        // monitor keeps the vector internally consistent.
+        final List<EventFacts> snapshot;
+        synchronized (captured) {
+            snapshot = List.copyOf(captured);
+        }
         for (int i = 0; i < n; i++) {
-            final EventFacts facts = i < captured.size() ? captured.get(i) : completing;
+            final EventFacts facts = i < snapshot.size() ? snapshot.get(i) : completing;
             args.add(EventAdapter.toRecord(facts, plan.eventShapes()[i]));
         }
         return args;
@@ -352,7 +386,7 @@ public final class DispatchEngine {
         if (throttle.tryAcquire(rule.automaton(), env.now())) {
             return true;
         }
-        muted.add(rule.automaton());
+        trip(rule.automaton());
         return false;
     }
 
@@ -367,12 +401,75 @@ public final class DispatchEngine {
     }
 
     private void maybeSweepCaptures() {
-        if (++captureOps % CAPTURE_SWEEP_EVERY != 0) {
+        if (captureOps.incrementAndGet() % CAPTURE_SWEEP_EVERY != 0) {
             return;
         }
         captures.keySet().removeIf(key -> sequences.stepOf(key) == 0);
     }
 
+    // ------------------------------------------------------------------
+    // Breaker lifecycle
+    // ------------------------------------------------------------------
+
+    private void trip(final String automaton) {
+        final long until = safety.cooldownMs() == 0L
+                ? Long.MAX_VALUE : env.now() + safety.cooldownMs();
+        tripped.put(automaton, until);
+    }
+
+    /**
+     * Reports whether an automaton's breaker is open, closing a breaker whose
+     * cooldown has lapsed as a side effect.
+     *
+     * @param automaton the automaton name
+     * @return {@code true} when the breaker is open
+     */
+    public boolean isTripped(final String automaton) {
+        final Long until = tripped.get(automaton);
+        if (until == null) {
+            return false;
+        }
+        if (until <= env.now()) {
+            tripped.remove(automaton, until);
+            log.info("dispatch", "automaton '%s' breaker cooldown lapsed", automaton);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Returns the epoch millisecond at which an automaton's breaker cooldown
+     * lapses.
+     *
+     * @param automaton the automaton name
+     * @return the lapse timestamp, {@link Long#MAX_VALUE} for a breaker held
+     *         open until an explicit rearm, or zero when the breaker is closed
+     */
+    public long trippedUntil(final String automaton) {
+        final Long until = tripped.get(automaton);
+        return until == null ? 0L : until;
+    }
+
+    /**
+     * Closes the breaker of an automaton.
+     *
+     * @param automaton the automaton name
+     * @return {@code true} when a breaker was open and has been closed
+     */
+    public boolean rearm(final String automaton) {
+        return tripped.remove(automaton) != null;
+    }
+
+    /**
+     * Closes every open breaker.
+     *
+     * @return the number of breakers closed
+     */
+    public int rearmAll() {
+        final int n = tripped.size();
+        tripped.clear();
+        return n;
+    }
     // ------------------------------------------------------------------
     // Firing
     // ------------------------------------------------------------------
@@ -385,6 +482,9 @@ public final class DispatchEngine {
         } catch (final Interp.Failure e) {
             log.warn("dispatch", "rule '%s' verdict failed: %s",
                     rule.qualifiedName(), e.getMessage());
+            if (!simulate) {
+                record(rule, facts, FiringRow.Decision.REJECTED, false, null);
+            }
             return;
         }
         final SanctionMaterializer.Materialized m =
@@ -392,33 +492,62 @@ public final class DispatchEngine {
 
         final boolean dryRun = simulate || m.forcedDryRun() || !safety.isArmed(rule.automaton());
         final ParsedCommand command = withPosture(m, dryRun);
+
+        // The observer correlates the executor's terminal outcome with this
+        // firing, which is the only point at which both the rule identity and
+        // the resulting sanction identifier are known.
+        final SanctionExecutor.IssueObserver observer = simulate
+                ? SanctionExecutor.IssueObserver.NONE
+                : new SanctionExecutor.IssueObserver() {
+            @Override
+            public void onIssued(final long banId, final boolean wasDryRun) {
+                record(rule, facts,
+                        wasDryRun ? FiringRow.Decision.DRY_RUN : FiringRow.Decision.ISSUED,
+                        wasDryRun, banId > 0L ? banId : null);
+                if (!wasDryRun) {
+                    notifications.dispatch(List.of(), MessageKey.NOTIFY_DISPATCH,
+                            Arg.s("automaton", rule.automaton()),
+                            Arg.s("rule", rule.plan().name()),
+                            Arg.s("event", facts.kind().name()),
+                            Arg.s("subject", facts.subjectName()));
+                }
+            }
+
+            @Override
+            public void onRejected(final String reason) {
+                record(rule, facts, FiringRow.Decision.REJECTED, dryRun, null);
+                log.trace("dispatch", "rule '%s' rejected: %s",
+                        rule.qualifiedName(), reason);
+            }
+        };
+
         try {
             final ResolvedSanction resolved =
                     resolver.resolve(command, safety.systemActor().predicate());
-            executor.execute(resolved, issuer);
+            executor.execute(resolved, issuer, observer);
         } catch (final ResolveException e) {
             if (e.hasKey()) {
                 messages.send(issuer, e.key(), e.args());
             } else {
-                messages.send(issuer, MessageKey.ERROR_RESOLVE,
-                        Arg.s("error", e.getMessage()));
+                messages.send(issuer, MessageKey.ERROR_RESOLVE, Arg.s("error", e.getMessage()));
             }
-            return;
+            if (!simulate) {
+                record(rule, facts, FiringRow.Decision.REJECTED, dryRun, null);
+            }
         } catch (final RuntimeException e) {
             log.warn("dispatch", "rule '%s' failed during firing: %s",
                     rule.qualifiedName(), e.getMessage());
-            return;
-        }
-        if (!simulate) {
-            audit(rule, facts, dryRun);
+            if (!simulate) {
+                record(rule, facts, FiringRow.Decision.REJECTED, dryRun, null);
+            }
         }
     }
 
     /**
-     * Applies the engine's posture to a materialised command: system
-     * attribution when the descriptor requests it and the actor holds the
-     * attribution grant, and the dry-run directive when the firing is not
-     * live. The materialised annotation list is copied, never mutated.
+     * Applies the engine's posture to a materialised command: system attribution
+     * when the descriptor requests it and the actor holds the attribution grant,
+     * and the dry-run directive when the firing is not live. The materialised
+     * annotation list is copied, never mutated.
      */
     private ParsedCommand withPosture(final SanctionMaterializer.Materialized m,
                                       final boolean dryRun) {
@@ -445,16 +574,20 @@ public final class DispatchEngine {
                 List.copyOf(annotations), base.overrides());
     }
 
-    private void audit(final ArmedRule rule, final EventFacts facts, final boolean dryRun) {
-        final String detail = "automaton=" + rule.automaton()
-                + " rule=" + rule.plan().name()
-                + " event=" + facts.kind()
-                + " target=" + facts.subjectName()
-                + (dryRun ? " (dry-run)" : "");
-        storage.recordAudit(null, "DISPATCH", safety.systemActor().name(), env.now(), detail)
+    /**
+     * Persists one firing outcome. A failure is logged and absorbed: the
+     * forensic record is not worth aborting an already-applied sanction.
+     */
+    private void record(final ArmedRule rule, final EventFacts facts,
+                        final FiringRow.Decision decision, final boolean dryRun,
+                        final Long banId) {
+        storage.recordFiring(new FiringRow(
+                        rule.automaton(), rule.plan().name(), facts.kind().name(),
+                        facts.subject() == null ? null : facts.subject().toString(),
+                        decision.name(), dryRun, banId, env.now()))
                 .exceptionally(err -> {
-                    log.error("dispatch", err, "audit write failed for '%s'",
-                            rule.qualifiedName());
+                    log.warn("dispatch", "firing record failed for '%s': %s",
+                            rule.qualifiedName(), err.getMessage());
                     return null;
                 });
     }
@@ -468,13 +601,23 @@ public final class DispatchEngine {
         return index.getOrDefault(kind, List.of());
     }
 
+    /** Returns the armed rules owned by an automaton, in declaration order. */
+    public List<ArmedRule> rulesOf(final String automaton) {
+        return byAutomaton.getOrDefault(automaton, List.of());
+    }
+
+    /** Returns every automaton name, in first-encounter order. */
+    public Set<String> automata() {
+        return new LinkedHashSet<>(byAutomaton.keySet());
+    }
+
     /** Returns the total number of armed rules. */
     public int ruleCount() {
         return ruleCount;
     }
 
-    /** Reports whether an automaton is currently self-muted. */
-    public boolean isMuted(final String automaton) {
-        return muted.contains(automaton);
+    /** Returns the safety configuration in effect. */
+    public SafetyConfig safety() {
+        return safety;
     }
 }

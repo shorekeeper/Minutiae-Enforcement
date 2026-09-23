@@ -1,7 +1,5 @@
 package org.synergyst.minutiae.execute;
 
-import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -13,6 +11,7 @@ import org.synergyst.minutiae.measure.Measure;
 import org.synergyst.minutiae.message.Arg;
 import org.synergyst.minutiae.message.MessageKey;
 import org.synergyst.minutiae.message.MessageService;
+import org.synergyst.minutiae.name.NameService;
 import org.synergyst.minutiae.net.NetworkBus;
 import org.synergyst.minutiae.notify.NotificationService;
 import org.synergyst.minutiae.rank.RankConfig;
@@ -79,6 +78,7 @@ public final class SanctionLift {
     private final RankConfig ranks;
     private final NetworkBus network;
     private final NotificationService notifications;
+    private final NameService names;
     private final JavaPlugin plugin;
 
     /** Permission node allowing a lift of another staff member's sanction. */
@@ -96,6 +96,7 @@ public final class SanctionLift {
                         final RankConfig ranks,
                         final NetworkBus network,
                         final NotificationService notifications,
+                        final NameService names,
                         final JavaPlugin plugin) {
         this.log = log;
         this.storage = storage;
@@ -106,6 +107,7 @@ public final class SanctionLift {
         this.ranks = ranks;
         this.network = network;
         this.notifications = notifications;
+        this.names = names;
         this.plugin = plugin;
     }
 
@@ -226,6 +228,10 @@ public final class SanctionLift {
                     }
                     messages.send(actor, MessageKey.LIFT_BULK_DONE,
                             Arg.n("count", count), Arg.s("value", value));
+                    notifications.dispatch(List.of(), MessageKey.NOTIFY_BULK_LIFT,
+                            Arg.s("staff", actor.getName()),
+                            Arg.n("count", count),
+                            Arg.s("value", value));
                     log.info("lift", "bulk lift %s=%s removed %d sanction(s), by %s",
                             criterion, value, count, actor.getName());
                 }));
@@ -265,6 +271,10 @@ public final class SanctionLift {
                         network.publishBehaviourSync(UUID.fromString(view.uuid()));
                         messages.send(actor, MessageKey.UNLIFT_SUCCESS,
                                 Arg.n("id", id), Arg.s("target", nameOf(view.uuid())));
+                        notifications.dispatch(List.of(), MessageKey.NOTIFY_UNLIFT,
+                                Arg.s("staff", actor.getName()),
+                                Arg.n("id", id),
+                                Arg.s("target", nameOf(view.uuid())));
                         log.info("lift", "#%d reinstated by %s", id, actor.getName());
                     }));
         }).exceptionally(err -> {
@@ -554,8 +564,11 @@ public final class SanctionLift {
     }
 
     private String nameOf(final String uuid) {
-        final OfflinePlayer op = Bukkit.getOfflinePlayer(UUID.fromString(uuid));
-        return op.getName() != null ? op.getName() : uuid;
+        try {
+            return names.name(UUID.fromString(uuid));
+        } catch (final IllegalArgumentException malformed) {
+            return uuid;
+        }
     }
 
     private void runMain(final Runnable task) {

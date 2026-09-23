@@ -21,6 +21,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -95,6 +96,7 @@ public final class WebServer implements LifecycleComponent {
 
     private HttpServer http;
     private ExecutorService pool;
+    private LoginGuard loginGuard;
     private byte[] indexHtml;
     private byte[] appJs;
     private byte[] appCss;
@@ -134,6 +136,9 @@ public final class WebServer implements LifecycleComponent {
         appJs = asset("/web/app.js");
         appCss = asset("/web/app.css");
 
+        this.loginGuard = new LoginGuard(config.maxAttempts(),
+                config.windowMillis(), config.lockoutMillis());
+
         final AtomicLong seq = new AtomicLong();
         this.pool = Executors.newFixedThreadPool(4, r -> {
             final Thread t = new Thread(r, "minutiae-web-" + seq.getAndIncrement());
@@ -145,8 +150,19 @@ public final class WebServer implements LifecycleComponent {
         http.setExecutor(pool);
         http.createContext("/", this::dispatch);
         http.start();
+
+        if (!config.loopback()) {
+            log.warn("web", "panel bound to a non-loopback interface without transport"
+                    + " security; place it behind a reverse proxy terminating TLS");
+        }
+        final long unnamed = config.identities().values().stream()
+                .filter(i -> i.name().startsWith("web:")).count();
+        if (unnamed > 0) {
+            log.warn("web", "%d token(s) carry no operator name; their actions are"
+                    + " attributed to the role rather than to a person", unnamed);
+        }
         log.info("web", "panel online at http://%s:%d/ (%d token(s))",
-                config.bind(), config.port(), config.tokens().size());
+                config.bind(), config.port(), config.identities().size());
     }
 
     @Override
@@ -165,6 +181,13 @@ public final class WebServer implements LifecycleComponent {
 
     private void dispatch(final HttpExchange ex) throws IOException {
         try {
+            // Every mutating endpoint is origin-checked before its handler runs,
+            // so a cross-site request cannot reach the action path even with a
+            // valid session cookie.
+            if (!ex.getRequestMethod().equals("GET") && !originAllowed(ex)) {
+                json(ex, 403, "{\"error\":\"origin rejected\"}");
+                return;
+            }
             final String path = ex.getRequestURI().getPath();
             switch (path) {
                 case "/", "/index.html" -> serve(ex, 200, "text/html; charset=utf-8", indexHtml);
@@ -185,26 +208,37 @@ public final class WebServer implements LifecycleComponent {
     }
 
     private void handleLogin(final HttpExchange ex) throws IOException {
+        final String client = clientAddress(ex);
+        final long now = System.currentTimeMillis();
+        if (loginGuard.locked(client, now)) {
+            json(ex, 429, "{\"error\":\"locked out\",\"retryAfter\":"
+                    + loginGuard.remainingSeconds(client, now) + "}");
+            return;
+        }
         final Map<String, String> body = Json.parseFlat(readBody(ex));
-        final String token = body.get("token");
-        final String role = config.roleOf(token);
-        if (role == null) {
+        final WebIdentity identity = config.identityOf(body.get("token"));
+        if (identity == null) {
+            if (loginGuard.fail(client, now)) {
+                log.warn("web", "login lockout for %s after %d failed attempt(s)",
+                        client, config.maxAttempts());
+            }
             json(ex, 401, "{\"error\":\"invalid token\"}");
             return;
         }
-        // The Secure attribute is omitted only when bound to loopback, where the
-        // absence of TLS is not exploitable; any non-loopback bind demands it.
-        final boolean loopback = config.bind().equals("127.0.0.1")
-                || config.bind().equals("::1")
-                || config.bind().equalsIgnoreCase("localhost");
+        loginGuard.succeed(client);
+        // The Secure attribute is omitted only on a loopback bind, where the
+        // absence of transport security is not exploitable.
         ex.getResponseHeaders().add("Set-Cookie",
-                "me_session=" + token + "; HttpOnly; SameSite=Strict; Path=/"
-                        + (loopback ? "" : "; Secure"));
-        json(ex, 200, "{\"role\":\"" + Json.esc(role) + "\"}");
+                "me_session=" + body.get("token") + "; HttpOnly; SameSite=Strict; Path=/"
+                        + (config.loopback() ? "" : "; Secure"));
+        log.info("web", "session opened for '%s' (%s) from %s",
+                identity.name(), identity.role(), client);
+        json(ex, 200, "{\"role\":\"" + Json.esc(identity.role())
+                + "\",\"name\":\"" + Json.esc(identity.name()) + "\"}");
     }
 
     private void handleKey(final HttpExchange ex) throws IOException {
-        if (roleOf(ex) == null) {
+        if (identityOf(ex) == null) {
             json(ex, 401, "{\"error\":\"unauthenticated\"}");
             return;
         }
@@ -218,7 +252,7 @@ public final class WebServer implements LifecycleComponent {
     }
 
     private void handleSearch(final HttpExchange ex) throws IOException {
-        if (roleOf(ex) == null) {
+        if (identityOf(ex) == null) {
             json(ex, 401, "{\"error\":\"unauthenticated\"}");
             return;
         }
@@ -254,8 +288,12 @@ public final class WebServer implements LifecycleComponent {
     }
 
     private void handleAction(final HttpExchange ex) throws IOException {
-        final String role = roleOf(ex);
-        if (!"write".equals(role)) {
+        final WebIdentity identity = identityOf(ex);
+        if (identity == null) {
+            json(ex, 401, "{\"error\":\"unauthenticated\"}");
+            return;
+        }
+        if (!identity.canWrite()) {
             json(ex, 403, "{\"error\":\"write role required\"}");
             return;
         }
@@ -264,12 +302,14 @@ public final class WebServer implements LifecycleComponent {
         final long id = safeLong(body.get("id"));
         final String reason = body.get("reason");
 
-        // The synthetic sender's authority is the scoped write-grant set, not an
-        // unconditional grant, so a panel action cannot exceed a manual command
-        // by a moderator holding that set.
+        // The synthetic sender carries the operator's name, so the audit trail
+        // attributes the action to a person; its authority is the scoped
+        // write-grant set, which cannot exceed a manual command by a moderator
+        // holding that set.
         final WebCommandSender actor =
-                new WebCommandSender(plugin, "web:" + role, WRITE_GRANTS::contains);
+                new WebCommandSender(plugin, identity.name(), WRITE_GRANTS::contains);
 
+        log.info("web", "action '%s' id=%d by '%s'", type, id, identity.name());
         switch (type) {
             case "lift" -> {
                 final LiftKind kind = LiftKind.parse(body.get("kind"));
@@ -375,17 +415,57 @@ public final class WebServer implements LifecycleComponent {
     // Transport helpers
     // ----------------------------------------------------------------------
 
-    private String roleOf(final HttpExchange ex) {
+    /**
+     * Resolves the identity of the session cookie carried by a request.
+     *
+     * @param ex the exchange
+     * @return the identity, or null when unauthenticated
+     */
+    private WebIdentity identityOf(final HttpExchange ex) {
         final List<String> cookies = ex.getRequestHeaders().getOrDefault("Cookie", List.of());
         for (final String header : cookies) {
             for (final String part : header.split(";")) {
                 final String p = part.trim();
                 if (p.startsWith("me_session=")) {
-                    return config.roleOf(p.substring("me_session=".length()));
+                    return config.identityOf(p.substring("me_session=".length()));
                 }
             }
         }
         return null;
+    }
+
+    /**
+     * Validates the request origin.
+     *
+     * <p>An absent origin header is admitted: a same-origin form or fetch may
+     * omit it, and a cross-site request cannot. When the allowlist is empty the
+     * origin must match the host the request was addressed to; otherwise it must
+     * appear in the allowlist.
+     *
+     * @param ex the exchange
+     * @return {@code true} when the origin is acceptable
+     */
+    private boolean originAllowed(final HttpExchange ex) {
+        final String origin = ex.getRequestHeaders().getFirst("Origin");
+        if (origin == null || origin.isEmpty() || origin.equals("null")) {
+            return true;
+        }
+        final String normalised = origin.trim().toLowerCase(Locale.ROOT);
+        if (!config.allowedOrigins().isEmpty()) {
+            return config.allowedOrigins().contains(normalised);
+        }
+        final String host = ex.getRequestHeaders().getFirst("Host");
+        if (host == null) {
+            return false;
+        }
+        final String expected = "://" + host.trim().toLowerCase(Locale.ROOT);
+        return normalised.endsWith(expected);
+    }
+
+    private static String clientAddress(final HttpExchange ex) {
+        final InetSocketAddress remote = ex.getRemoteAddress();
+        return remote == null || remote.getAddress() == null
+                ? "unknown" : remote.getAddress().getHostAddress();
     }
 
     private Map<String, String> query(final HttpExchange ex) {

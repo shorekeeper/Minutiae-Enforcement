@@ -1,7 +1,7 @@
 package org.synergyst.minutiae.engine;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Sliding-window firing throttle keyed by automaton name.
@@ -9,29 +9,59 @@ import java.util.Map;
  * <p>Each automaton is tracked by a fixed-capacity ring of firing timestamps
  * sized to its per-minute limit. An acquire succeeds when fewer than the limit
  * of firings fall within the trailing one-minute window, in which case the
- * current timestamp is recorded; otherwise it fails without recording. The ring
- * layout holds timestamps in a primitive {@code long} array, avoiding per-firing
- * allocation and boxing on the hot path.
+ * current timestamp is recorded; otherwise it fails without recording.
  *
- * <p>The throttle is not internally synchronised; the engine confines all access
- * to a single dispatch path.
+ * <p>Rings are held in a concurrent map and each ring guards its own state
+ * under its monitor. Event dispatch reaches this class from the server main
+ * thread and from the asynchronous chat thread concurrently, so neither the
+ * map nor the per-ring state may be unsynchronised. Critical sections are a
+ * bounded scan over an array whose length equals the configured limit.
  */
 public final class Throttle {
 
     private static final long WINDOW_MS = 60_000L;
 
     private static final class Ring {
-        final long[] stamps;
-        int count;
-        int head;
+
+        private final long[] stamps;
+        private int count;
+        private int head;
 
         Ring(final int capacity) {
             this.stamps = new long[capacity];
         }
+
+        synchronized boolean tryAcquire(final long now, final int limit) {
+            if (inWindow(now) >= limit) {
+                return false;
+            }
+            stamps[head] = now;
+            head = (head + 1) % stamps.length;
+            if (count < stamps.length) {
+                count++;
+            }
+            return true;
+        }
+
+        synchronized int windowCount(final long now) {
+            return inWindow(now);
+        }
+
+        private int inWindow(final long now) {
+            final long cutoff = now - WINDOW_MS;
+            int valid = 0;
+            for (int i = 0; i < count; i++) {
+                final int idx = (head - count + i + stamps.length * 2) % stamps.length;
+                if (stamps[idx] > cutoff) {
+                    valid++;
+                }
+            }
+            return valid;
+        }
     }
 
     private final int limit;
-    private final Map<String, Ring> rings = new HashMap<>(16);
+    private final Map<String, Ring> rings = new ConcurrentHashMap<>(16);
 
     /**
      * Creates a throttle with a per-automaton per-minute limit.
@@ -54,25 +84,7 @@ public final class Throttle {
      *         window is saturated
      */
     public boolean tryAcquire(final String automaton, final long now) {
-        final Ring ring = rings.computeIfAbsent(automaton, k -> new Ring(limit));
-        final long cutoff = now - WINDOW_MS;
-
-        int valid = 0;
-        for (int i = 0; i < ring.count; i++) {
-            final int idx = (ring.head - ring.count + i + ring.stamps.length * 2) % ring.stamps.length;
-            if (ring.stamps[idx] > cutoff) {
-                valid++;
-            }
-        }
-        if (valid >= limit) {
-            return false;
-        }
-        ring.stamps[ring.head] = now;
-        ring.head = (ring.head + 1) % ring.stamps.length;
-        if (ring.count < ring.stamps.length) {
-            ring.count++;
-        }
-        return true;
+        return rings.computeIfAbsent(automaton, k -> new Ring(limit)).tryAcquire(now, limit);
     }
 
     /**
@@ -85,17 +97,6 @@ public final class Throttle {
      */
     public int windowCount(final String automaton, final long now) {
         final Ring ring = rings.get(automaton);
-        if (ring == null) {
-            return 0;
-        }
-        final long cutoff = now - WINDOW_MS;
-        int valid = 0;
-        for (int i = 0; i < ring.count; i++) {
-            final int idx = (ring.head - ring.count + i + ring.stamps.length * 2) % ring.stamps.length;
-            if (ring.stamps[idx] > cutoff) {
-                valid++;
-            }
-        }
-        return valid;
+        return ring == null ? 0 : ring.windowCount(now);
     }
 }

@@ -53,6 +53,9 @@ public enum MessageKey {
     /** Weave parent missing during execution. Placeholders: {@code id}. */
     ERROR_WEAVE_PARENT_NOT_FOUND("error.weave-parent-not-found"),
 
+    /** Target account could not be resolved. Placeholders: {@code target}. */
+    ERROR_UNKNOWN_TARGET("error.unknown-target"),
+
     /** Status fragment: sanction is active. Placeholders: none. */
     STATUS_ACTIVE("status.active"),
     /** Status fragment: sanction is inactive. Placeholders: none. */
@@ -61,6 +64,10 @@ public enum MessageKey {
     STATUS_STAYED("status.stayed"),
     /** Status fragment: sanction was lifted. Placeholders: {@code actor}. */
     STATUS_LIFTED("status.lifted"),
+    /** Sanction is in force until an expiry that has elapsed. Placeholders: none. */
+    STATUS_EXPIRED("status.expired"),
+    /** Sanction is a recorded suspended sentence. Placeholders: none. */
+    STATUS_SUSPENDED("status.suspended"),
 
     /** Duration fragment: permanent sanction. Placeholders: none. */
     DURATION_PERMANENT("duration.permanent"),
@@ -274,6 +281,12 @@ public enum MessageKey {
     DOCKET_UNKNOWN("docket.unknown"),
     /** Reload result. Placeholders: {@code ok}, {@code failed}. */
     RELOAD_DONE("reload.done"),
+    /** Retention pruning is disabled. Placeholders: none. */
+    PRUNE_DISABLED("prune.disabled"),
+    /** Configured retention horizons. Placeholders: {@code signals}, {@code transcripts}, {@code sessions}, {@code audit}, {@code firings}, {@code addresses}. */
+    PRUNE_PREVIEW("prune.preview"),
+    /** Prune result. Placeholders: {@code total}, {@code signals}, {@code transcripts}, {@code sessions}, {@code audit}, {@code firings}, {@code addresses}. */
+    PRUNE_DONE("prune.done"),
     /** Amend confirmation. Placeholders: {@code id}, {@code diff}. */
     SANCTION_AMENDED("sanction.amended"),
     /** Docket woven-under line. Placeholders: {@code parent}. */
@@ -307,6 +320,20 @@ public enum MessageKey {
     APPEALS_ENTRY("appeals.entry"),
     /** New-appeal notification. Placeholders: {@code player}, {@code id}, {@code appeal}, {@code text}. */
     NOTIFY_APPEAL("notify.appeal"),
+    /** Appeal verdict fragment: accepted. Placeholders: none. */
+    APPEAL_STATUS_ACCEPTED("appeal.status.accepted"),
+    /** Appeal verdict fragment: denied. Placeholders: none. */
+    APPEAL_STATUS_DENIED("appeal.status.denied"),
+    /** Appeal verdict delivered to the appellant. Placeholders: {@code appeal}, {@code verdict}, {@code reason}. */
+    APPEAL_DECIDED_SUBJECT("appeal.decided-subject"),
+    /** Appeal decision notification. Placeholders: {@code appeal}, {@code id}, {@code verdict}, {@code reviewer}. */
+    NOTIFY_APPEAL_DECISION("notify.appeal-decision"),
+    /** Reinstatement notification. Placeholders: {@code staff}, {@code id}, {@code target}. */
+    NOTIFY_UNLIFT("notify.unlift"),
+    /** Bulk-lift notification. Placeholders: {@code staff}, {@code count}, {@code value}. */
+    NOTIFY_BULK_LIFT("notify.bulk-lift"),
+    /** Automaton firing notification. Placeholders: {@code automaton}, {@code rule}, {@code event}, {@code subject}. */
+    NOTIFY_DISPATCH("notify.dispatch"),
 
     /** Evasion alert broadcast. Placeholders: {@code name}, {@code score}, {@code banned}. */
     FINGERPRINT_ALERT("fingerprint.alert"),
@@ -322,6 +349,24 @@ public enum MessageKey {
     FINGERPRINT_MATCH("fingerprint.match"),
     /** Target-offline notice. Placeholders: {@code name}. */
     FINGERPRINT_NOT_ONLINE("fingerprint.not-online"),
+    /** Name resolves to no known account. Placeholders: {@code name}. */
+    FINGERPRINT_UNKNOWN_ACCOUNT("fingerprint.unknown-account"),
+    /** No evasion alert retained for the account. Placeholders: {@code name}. */
+    FINGERPRINT_NO_ALERT("fingerprint.no-alert"),
+    /** Alert adjudicated. Placeholders: {@code name}, {@code verdict}. */
+    FINGERPRINT_ADJUDICATED("fingerprint.adjudicated"),
+    /** Verdict fragment: confirmed match. Placeholders: none. */
+    FINGERPRINT_VERDICT_MATCH("fingerprint.verdict.match"),
+    /** Verdict fragment: distinct persons. Placeholders: none. */
+    FINGERPRINT_VERDICT_DISTINCT("fingerprint.verdict.distinct"),
+    /** Distinct-person record added. Placeholders: {@code first}, {@code second}. */
+    FINGERPRINT_EXEMPTED("fingerprint.exempted"),
+    /** Distinct-person record removed. Placeholders: {@code first}, {@code second}. */
+    FINGERPRINT_UNEXEMPTED("fingerprint.unexempted"),
+    /** No distinct-person record exists. Placeholders: {@code first}, {@code second}. */
+    FINGERPRINT_NOT_EXEMPT("fingerprint.not-exempt"),
+    /** An account cannot be exempted against itself. Placeholders: none. */
+    FINGERPRINT_EXEMPT_SELF("fingerprint.exempt-self"),
 
     /** Storage probe start. Placeholders: none. */
     DIAG_PING_PROBING("diag.ping.probing"),
@@ -376,6 +421,14 @@ public enum MessageKey {
     ALAM_LIST_HEADER("alam.list.header"),
     /** Automaton list entry. Placeholders: {@code automaton}, {@code rule}, {@code event}, {@code stages}. */
     ALAM_LIST_ENTRY("alam.list.entry"),
+    /** Automaton list entry for an open breaker. Placeholders: {@code automaton}, {@code rule}, {@code event}, {@code stages}. */
+    ALAM_LIST_ENTRY_TRIPPED("alam.list.entry-tripped"),
+    /** Breaker rearmed. Placeholders: {@code automaton}. */
+    ALAM_REARM_DONE("alam.rearm.done"),
+    /** Breaker was already closed. Placeholders: {@code automaton}. */
+    ALAM_REARM_NOT_TRIPPED("alam.rearm.not-tripped"),
+    /** Every breaker rearmed. Placeholders: {@code count}. */
+    ALAM_REARM_ALL("alam.rearm.all"),
     /** Simulation header. Placeholders: {@code kind}, {@code subject}. */
     ALAM_SIM_HEADER("alam.sim.header"),
     /** Simulated firing. Placeholders: {@code automaton}, {@code rule}. */

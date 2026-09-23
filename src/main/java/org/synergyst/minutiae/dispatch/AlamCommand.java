@@ -20,19 +20,21 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Command surface of the dispatch engine: rule enumeration and event
- * simulation.
+ * Command surface of the dispatch engine: rule enumeration, breaker
+ * management, and event simulation.
  *
- * <p>The {@code list} form enumerates armed rules per event kind. The
- * {@code simulate} form constructs synthetic facts from operator input and
- * dispatches them through the engine's simulation path, which evaluates
- * every candidate in forced dry-run without consuming window, sequence,
- * throttle, or mute state. Simulation is the safe rehearsal path for a
- * definition prior to arming its automaton.
+ * <p>The {@code list} form enumerates armed rules per automaton with their
+ * breaker state. The {@code rearm} form closes an open breaker so that an
+ * automaton recovers without waiting out its cooldown. The {@code simulate}
+ * form constructs synthetic facts from operator input and dispatches them
+ * through the engine's simulation path, which evaluates every candidate in
+ * forced dry-run without consuming window, sequence, throttle, or breaker
+ * state.
  */
 public final class AlamCommand {
 
     private static final String PERMISSION = "minutiae.command.alam";
+    private static final String PERMISSION_REARM = "minutiae.command.alam.rearm";
 
     private final DispatchEngine engine;
     private final MessageService messages;
@@ -52,6 +54,12 @@ public final class AlamCommand {
                 .permission(PERMISSION)
                 .executes(this::list)
                 .then(Node.literal("list").executes(this::list))
+                .then(Node.literal("rearm")
+                        .permission(PERMISSION_REARM)
+                        .executes(this::rearmAll)
+                        .then(Node.argument("automaton", Args.word())
+                                .suggests(ctx -> List.copyOf(engine.automata()))
+                                .executes(this::rearmOne)))
                 .then(Node.literal("simulate")
                         .then(Node.argument("kind", Args.word())
                                 .suggests(ctx -> List.of("chat", "break", "login", "evasion"))
@@ -65,20 +73,33 @@ public final class AlamCommand {
     private void list(final Ctx ctx) {
         messages.send(ctx.sender(), MessageKey.ALAM_LIST_HEADER,
                 Arg.n("count", engine.ruleCount()));
-        for (final EventKind kind : EventKind.values()) {
-            for (final ArmedRule rule : engine.rulesFor(kind)) {
-                // A sequence rule is indexed under every step kind; listing by
-                // the principal kind avoids duplicate lines.
-                if (rule.plan().primaryKind() != kind) {
-                    continue;
-                }
-                messages.send(ctx.sender(), MessageKey.ALAM_LIST_ENTRY,
-                        Arg.s("automaton", rule.automaton()),
+        for (final String automaton : engine.automata()) {
+            final boolean open = engine.isTripped(automaton);
+            for (final ArmedRule rule : engine.rulesOf(automaton)) {
+                messages.send(ctx.sender(),
+                        open ? MessageKey.ALAM_LIST_ENTRY_TRIPPED : MessageKey.ALAM_LIST_ENTRY,
+                        Arg.s("automaton", automaton),
                         Arg.s("rule", rule.plan().name()),
-                        Arg.s("event", kind.name()),
+                        Arg.s("event", rule.plan().primaryKind().name()),
                         Arg.n("stages", rule.plan().eventKinds().length));
             }
         }
+    }
+
+    private void rearmOne(final Ctx ctx) {
+        final String automaton = ctx.str("automaton");
+        if (engine.rearm(automaton)) {
+            messages.send(ctx.sender(), MessageKey.ALAM_REARM_DONE,
+                    Arg.s("automaton", automaton));
+        } else {
+            messages.send(ctx.sender(), MessageKey.ALAM_REARM_NOT_TRIPPED,
+                    Arg.s("automaton", automaton));
+        }
+    }
+
+    private void rearmAll(final Ctx ctx) {
+        messages.send(ctx.sender(), MessageKey.ALAM_REARM_ALL,
+                Arg.n("count", engine.rearmAll()));
     }
 
     private void simulate(final Ctx ctx, final String data) {
@@ -111,6 +132,7 @@ public final class AlamCommand {
                     // The default score is retained.
                 }
                 facts.put("score", score);
+                facts.put("banned", "");
             }
         }
         return facts;

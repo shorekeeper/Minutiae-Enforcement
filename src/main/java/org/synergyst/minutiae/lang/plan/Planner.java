@@ -20,17 +20,17 @@ import java.util.function.Predicate;
  * End-to-end planner: compiles one source through every phase and yields the
  * verified, lowered {@link UnitPlan}.
  *
- * <p>Phase order is lexing, parsing, elaboration, compile-time evaluation,
- * verification, lowering. All phases share one diagnostic collection. The
- * gating policy is strict at two boundaries: evaluation runs only when the
- * syntactic and semantic phases produced no error, and a plan is published
- * only when evaluation and verification produced no error. A source
- * therefore either yields a complete plan whose every invariant holds, or no
- * plan at all - never a partially armed unit.
+ * <p>Phase order is lexing, parsing, import resolution, elaboration,
+ * compile-time evaluation, verification, lowering. All phases share one
+ * diagnostic collection. The gating policy is strict at two boundaries:
+ * evaluation runs only when the syntactic and semantic phases produced no
+ * error, and a plan is published only when evaluation and verification
+ * produced no error. A source therefore either yields a complete plan whose
+ * every invariant holds, or no plan at all.
  *
- * <p>Planning is confined to the calling thread, performs no I/O, and holds
- * no state; the caller supplies source text and the rule-registry membership
- * predicate against which citations are verified.
+ * <p>Planning is confined to the calling thread and holds no state. The caller
+ * supplies source text, the rule-registry membership predicate against which
+ * citations are verified, and the loader through which imports are read.
  */
 public final class Planner {
 
@@ -48,7 +48,7 @@ public final class Planner {
     }
 
     /**
-     * Plans one source.
+     * Plans one source that declares no imports; any import fails to resolve.
      *
      * @param origin     source identifier, typically a file name
      * @param text       source text
@@ -57,10 +57,25 @@ public final class Planner {
      */
     public static Result plan(final String origin, final String text,
                               final Predicate<String> ruleExists) {
+        return plan(origin, text, ruleExists, path -> null);
+    }
+
+    /**
+     * Plans one source.
+     *
+     * @param origin     source identifier, typically a file name
+     * @param text       source text
+     * @param ruleExists membership predicate over the rule registry
+     * @param loader     the import source loader
+     * @return the planning result
+     */
+    public static Result plan(final String origin, final String text,
+                              final Predicate<String> ruleExists, final Imports.Loader loader) {
         final Diagnostics diags = new Diagnostics();
 
         final var tokens = Lexer.lex(text, diags);
-        final List<Decl> decls = Parser.parse(tokens, diags);
+        final List<Decl> parsed = Parser.parse(tokens, diags);
+        final List<Decl> decls = Imports.resolve(origin, parsed, loader, diags);
         final ElabResult elab = Elaborator.run(decls, diags);
         if (diags.hasErrors()) {
             return new Result(null, diags.all(), false);
@@ -76,8 +91,6 @@ public final class Planner {
             return new Result(null, diags.all(), false);
         }
 
-        // The interpreter context binds the elaboration tables and the symbol
-        // table; every closure of the plan is evaluated through it.
         final Interp interp = new Interp(elab.tables(), elab.symbols());
         final LinkedHashMap<String, List<RulePlan>> automata =
                 Lowering.lowerAutomata(out, interp);

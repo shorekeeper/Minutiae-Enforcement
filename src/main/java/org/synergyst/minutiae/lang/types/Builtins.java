@@ -99,7 +99,8 @@ public final class Builtins {
             "Evasion", new Event("Evasion", List.of(
                     new Field("subject", ACCOUNT),
                     new Field("subject_name", TEXT),
-                    new Field("score", REAL))));
+                    new Field("score", REAL),
+                    new Field("banned", TEXT))));
 
     // ------------------------------------------------------------------
     // Sum types
@@ -117,10 +118,11 @@ public final class Builtins {
             new Ctor("Fixed", List.of(new Field("value", DURATION))),
             new Ctor("Permanent", List.of())));
 
-    /** The escalation sum: no ladder, or an explicit ladder of terms. */
+    /* The escalation sum: no ladder, or an explicit ladder of terms.
     public static final Sum ESCALATION = new Sum("Escalation", List.of(
             new Ctor("None", List.of()),
             new Ctor("Steps", List.of(new Field("steps", new ListT(null))))));
+    */
 
     /** The annotation sum. */
     public static final Sum ANNOTATION = new Sum("Annotation", List.of(
