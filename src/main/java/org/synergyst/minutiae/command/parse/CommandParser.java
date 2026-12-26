@@ -17,18 +17,12 @@ import java.util.Map;
  * <p>Each token is classified by prefix and structure:
  * <ul>
  *   <li>{@code ::key} - a layout selector. At most one is permitted.</li>
- *   <li>{@code @name...} or {@code !@name...} - an annotation token, delegated
- *       to the annotation surface parser.</li>
- *   <li>a token containing a top-level {@code =} - a scalar override, split at
- *       its first unquoted, unparenthesised equals sign.</li>
+ *   <li>{@code @name...} or {@code !@name...} - an annotation token, delegated to the annotation surface parser.</li>
+ *   <li>a token containing a top-level {@code =} - a scalar override, split at its first unquoted, unparenthesised equals sign.</li>
  *   <li>any other token - the target player. Exactly one is required.</li>
  * </ul>
  *
- * <p>The parser enforces structural cardinality only. It does not resolve the
- * layout, validate annotation semantics, or interpret override keys.
- * Violations raise keyed exceptions rendered in the sender's locale at the
- * command boundary; the malformed-annotation diagnostic embeds the annotation
- * parser's own message as an argument, since that parser is not itself keyed.
+ * <p>The parser enforces structural cardinality only. It does not resolve the layout, validate annotation semantics, or interpret override keys. Violations raise keyed exceptions rendered in the sender's locale at the command boundary; the malformed-annotation diagnostic embeds the annotation parser's own message as an argument, since that parser is not itself keyed.
  */
 public final class CommandParser {
 
@@ -40,9 +34,7 @@ public final class CommandParser {
      *
      * @param tokens the grouped tokens
      * @return the parsed command
-     * @throws CommandParseException if cardinality constraints are violated, the
-     *                               target is absent, or an annotation token is
-     *                               malformed
+     * @throws CommandParseException if cardinality constraints are violated, the target is absent, or an annotation token is malformed
      */
     public static ParsedCommand parse(final List<String> tokens) {
         String target = null;

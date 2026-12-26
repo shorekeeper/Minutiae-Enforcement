@@ -21,11 +21,13 @@ import org.synergyst.minutiae.message.MessageKey;
 import org.synergyst.minutiae.message.MessageService;
 import org.synergyst.minutiae.message.ReasonData;
 import org.synergyst.minutiae.name.NameService;
-import org.synergyst.minutiae.notify.NotificationService;
+import org.synergyst.minutiae.rank.RankConfig;
+import org.synergyst.minutiae.resolve.EvidenceLink;
 import org.synergyst.minutiae.resolve.ResolveException;
 import org.synergyst.minutiae.resolve.ResolvedSanction;
 import org.synergyst.minutiae.resolve.SanctionResolver;
 import org.synergyst.minutiae.storage.AppealView;
+import org.synergyst.minutiae.storage.EvidenceRow;
 import org.synergyst.minutiae.storage.SanctionState;
 import org.synergyst.minutiae.storage.SanctionView;
 import org.synergyst.minutiae.storage.Storage;
@@ -41,13 +43,7 @@ import java.util.UUID;
 /**
  * The {@code /enforce} command.
  *
- * <p>The command exposes several forms distinguished by leading literal:
- * {@code help} prints usage; {@code lift <id> [reason]} lifts a sanction;
- * {@code info <id>} displays a sanction; and any other input is parsed as a
- * sanction specification by the custom grammar, resolved against the sender's
- * permissions, and dispatched to the executor. Parse and resolution failures are
- * reported through the message service without side effects. Tab completion on
- * the specification form is context-sensitive on the trailing token.
+ * <p>The command exposes several forms distinguished by leading literal: {@code help} prints usage; {@code lift <id> [reason]} lifts a sanction; {@code info <id>} displays a sanction; and any other input is parsed as a sanction specification by the custom grammar, resolved against the sender's permissions, and dispatched to the executor. Parse and resolution failures are reported through the message service without side effects. Tab completion on the specification form is context-sensitive on the trailing token.
  */
 public final class EnforceCommand {
 
@@ -55,6 +51,17 @@ public final class EnforceCommand {
     private static final String PERMISSION_LIFT = "minutiae.command.lift";
     private static final String PERMISSION_INFO = "minutiae.command.info";
     private static final String PERMISSION_APPEAL_REVIEW = "minutiae.appeal.review";
+    private static final String PERMISSION_DOCKET_ALL = "minutiae.command.docket.expunged";
+    private static final String PERMISSION_APPEAL_FINAL = "minutiae.appeal.final";
+    private static final String PERMISSION_APPEAL_REOPEN = "minutiae.appeal.reopen";
+    private static final String PERMISSION_EVIDENCE = "minutiae.command.evidence";
+    private static final String PERMISSION_COSIGN = "minutiae.command.cosign";
+    private static final String PERMISSION_EVIDENCE_RESTORE = "minutiae.evidence.restore";
+    private static final String PERMISSION_CONTEST = "minutiae.appeal.contest";
+
+    /** One page of a listing together with the total it is cut from. */
+    private record Page<T>(int total, List<T> rows) {
+    }
 
     private static final DateTimeFormatter WHEN =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
@@ -66,11 +73,13 @@ public final class EnforceCommand {
     private final LayoutRegistry layouts;
     private final AnnotationRegistry annotations;
     private final MessageService messages;
-    private final NotificationService notifications;
+    private final AppealDecision appealDecision;
     private final NameService names;
     private final SpecCompleter specCompleter;
     private final RecentIds recents;
     private final LiftResolver liftResolver;
+    private final RankConfig ranks;
+    private final CosignService cosign;
 
     public EnforceCommand(final SanctionResolver resolver,
                           final SanctionExecutor executor,
@@ -79,10 +88,12 @@ public final class EnforceCommand {
                           final LayoutRegistry layouts,
                           final AnnotationRegistry annotations,
                           final MessageService messages,
-                          final NotificationService notifications,
+                          final AppealDecision appealDecision,
                           final NameService names,
                           final SpecCompleter specCompleter,
-                          final RecentIds recents) {
+                          final RecentIds recents,
+                          final RankConfig ranks,
+                          final CosignService cosign) {
         this.resolver = resolver;
         this.executor = executor;
         this.lift = lift;
@@ -90,11 +101,13 @@ public final class EnforceCommand {
         this.layouts = layouts;
         this.annotations = annotations;
         this.messages = messages;
-        this.notifications = notifications;
+        this.appealDecision = appealDecision;
         this.names = names;
         this.specCompleter = specCompleter;
         this.recents = recents;
         this.liftResolver = new LiftResolver(annotations);
+        this.ranks = ranks;
+        this.cosign = cosign;
     }
 
     /**
@@ -105,10 +118,7 @@ public final class EnforceCommand {
     /**
      * Builds the command tree.
      *
-     * <p>Identifier arguments complete from the recent-identifier ring; the
-     * specification argument completes through the context-sensitive
-     * {@link SpecCompleter}. Literal branches (lift kinds, appeal verdicts)
-     * are suggested by the command framework itself and require no completer.
+     * <p>Identifier arguments complete from the recent-identifier ring; the specification argument completes through the context-sensitive {@link SpecCompleter}. Literal branches (lift kinds, appeal verdicts) are suggested by the command framework itself and require no completer.
      *
      * @return the root node
      */
@@ -138,7 +148,8 @@ public final class EnforceCommand {
                 .then(Node.literal("liftall")
                         .permission("minutiae.lift.bulk")
                         .then(bulkBranch("rule", Storage.BulkCriterion.RULE))
-                        .then(bulkBranch("staff", Storage.BulkCriterion.STAFF)))
+                        .then(bulkBranch("staff", Storage.BulkCriterion.STAFF))
+                        .then(bulkBranch("issuer", Storage.BulkCriterion.ISSUER)))
                 .then(Node.literal("info")
                         .permission(PERMISSION_INFO)
                         .then(Node.argument("id", Args.integer(1, Integer.MAX_VALUE))
@@ -147,13 +158,64 @@ public final class EnforceCommand {
                 .then(Node.argument("spec", Args.greedy())
                         .suggests(specCompleter::complete)
                         .executes(this::execute))
+                .then(Node.literal("evidence")
+                        .permission(PERMISSION_EVIDENCE)
+                        .then(Node.argument("id", Args.integer(1, Integer.MAX_VALUE))
+                                .suggests(ctx -> recents.sanctionIds())
+                                .executes(this::evidenceList)
+                                .then(Node.literal("list").executes(this::evidenceList))
+                                // The link is read as the remaining input: a word argument admits neither a colon nor a slash.
+                                .then(Node.literal("add")
+                                        .then(Node.argument("link", Args.greedy())
+                                                .executes(this::evidenceAdd)))
+                                .then(Node.literal("remove")
+                                        .then(Node.argument("entry", Args.integer(1, Integer.MAX_VALUE))
+                                                .executes(this::evidenceRemove)))
+                                .then(Node.literal("restore")
+                                        .permission(PERMISSION_EVIDENCE_RESTORE)
+                                        .then(Node.argument("entry", Args.integer(1, Integer.MAX_VALUE))
+                                                .executes(this::evidenceRestore)))
+                                // The purge literal carries no grant of its own: it is admitted to the console alone, which the handler checks.
+                                .then(Node.literal("purge")
+                                        .then(Node.argument("entry", Args.integer(1, Integer.MAX_VALUE))
+                                                .executes(this::evidencePurge)))))
+                .then(Node.literal("cosign")
+                        .permission(PERMISSION_COSIGN)
+                        .then(Node.argument("id", Args.integer(1, Integer.MAX_VALUE))
+                                .suggests(ctx -> recents.sanctionIds())
+                                .executes(ctx -> cosign.sign(ctx.sender(), ctx.integer("id")))))
                 .then(Node.literal("docket")
                         .permission("minutiae.command.docket")
                         .then(Node.argument("player", Args.word())
                                 .suggests(this::completePlayers)
-                                .executes(ctx -> docket(ctx, 1))
+                                .executes(ctx -> docket(ctx, 1, false))
+                                .then(Node.literal("all")
+                                        .permission(PERMISSION_DOCKET_ALL)
+                                        .executes(ctx -> docket(ctx, 1, true))
+                                        .then(Node.argument("page", Args.integer(1, Integer.MAX_VALUE))
+                                                .executes(ctx -> docket(ctx, ctx.integer("page"), true))))
                                 .then(Node.argument("page", Args.integer(1, Integer.MAX_VALUE))
-                                        .executes(ctx -> docket(ctx, ctx.integer("page"))))))
+                                        .executes(ctx -> docket(ctx, ctx.integer("page"), false)))))
+                .then(Node.literal("contest")
+                        .permission(PERMISSION_CONTEST)
+                        .then(Node.argument("id", Args.integer(1, Integer.MAX_VALUE))
+                                .suggests(ctx -> recents.sanctionIds())
+                                // The ground literal binds before the greedy text, so the plain form is a claim on the merits.
+                                .then(Node.literal("ultra-vires")
+                                        .then(Node.argument("text", Args.greedy())
+                                                .executes(ctx -> contest(ctx,
+                                                        org.synergyst.minutiae.storage.AppealGround.ULTRA_VIRES))))
+                                .then(Node.argument("text", Args.greedy())
+                                        .executes(ctx -> contest(ctx,
+                                                org.synergyst.minutiae.storage.AppealGround.MERITS)))))
+                .then(Node.literal("reopen")
+                        .permission(PERMISSION_APPEAL_REOPEN)
+                        .then(Node.argument("id", Args.integer(1, Integer.MAX_VALUE))
+                                .suggests(ctx -> recents.sanctionIds())
+                                .executes(ctx -> appealDecision.reopen(ctx.sender(), ctx.integer("id"), null))
+                                .then(Node.argument("reason", Args.greedy())
+                                        .executes(ctx -> appealDecision.reopen(ctx.sender(),
+                                                ctx.integer("id"), ctx.str("reason"))))))
                 .then(Node.literal("appeals")
                         .permission(PERMISSION_APPEAL_REVIEW)
                         .executes(ctx -> appeals(ctx, 1))
@@ -170,7 +232,12 @@ public final class EnforceCommand {
                                 .then(Node.literal("deny")
                                         .executes(ctx -> decide(ctx, "DENIED", null))
                                         .then(Node.argument("reason", Args.greedy())
-                                                .executes(ctx -> decide(ctx, "DENIED", ctx.str("reason")))))));
+                                                .executes(ctx -> decide(ctx, "DENIED", ctx.str("reason"))))
+                                        .then(Node.literal("final")
+                                                .permission(PERMISSION_APPEAL_FINAL)
+                                                .executes(ctx -> decideFinal(ctx, null))
+                                                .then(Node.argument("reason", Args.greedy())
+                                                        .executes(ctx -> decideFinal(ctx, ctx.str("reason"))))))));
     }
 
     // ----------------------------------------------------------------------
@@ -208,9 +275,7 @@ public final class EnforceCommand {
     // ----------------------------------------------------------------------
 
     /**
-     * Parses the lift remainder through the lift resolver and dispatches.
-     * Resolver failures render through their keys; a raw-string failure falls
-     * back to the generic resolve error.
+     * Parses the lift remainder through the lift resolver and dispatches. Resolver failures render through their keys; a raw-string failure falls back to the generic resolve error.
      */
     private void doLift(final Ctx ctx, final LiftKind kind, final String remainder) {
         final ResolvedLift resolved;
@@ -229,9 +294,7 @@ public final class EnforceCommand {
     }
 
     /**
-     * Builds one lift-kind branch: {@code <kind>} and {@code <kind> <spec>}.
-     * Kind literals bind before the greedy spec argument by the framework's
-     * literal-first resolution, so the bare form defaults to vacate.
+     * Builds one lift-kind branch: {@code <kind>} and {@code <kind> <spec>}. Kind literals bind before the greedy spec argument by the framework's literal-first resolution, so the bare form defaults to vacate.
      */
     private Node liftKindBranch(final String literal, final LiftKind kind) {
         return Node.literal(literal)
@@ -241,10 +304,7 @@ public final class EnforceCommand {
     }
 
     /**
-     * Builds one bulk-lift branch. The bare form previews the affected count;
-     * execution requires the explicit {@code confirm} literal, with an
-     * optional trailing reason. The two-step shape is deliberate: a bulk lift
-     * is irreversible at scale and must never fire from a mistyped value.
+     * Builds one bulk-lift branch. The bare form previews the affected count; execution requires the explicit {@code confirm} literal, with an optional trailing reason. The two-step shape is deliberate: a bulk lift is irreversible at scale and must never fire from a mistyped value.
      */
     private Node bulkBranch(final String literal, final Storage.BulkCriterion criterion) {
         return Node.literal(literal)
@@ -283,6 +343,9 @@ public final class EnforceCommand {
         messages.send(to, MessageKey.LINE_DURATION, Arg.s("duration", durationOf(to, v)));
         messages.send(to, MessageKey.INFO_STATUS, Arg.s("status", statusOf(to, v)));
         messages.send(to, MessageKey.INFO_STAFF, Arg.s("staff", v.staff()));
+        if (v.cosignBy() != null && !v.cosignBy().isEmpty()) {
+            messages.send(to, MessageKey.INFO_COSIGN, Arg.s("actor", v.cosignBy()));
+        }
         if (v.parentId() != 0L) {
             messages.send(to, MessageKey.DOCKET_WOVEN, Arg.n("parent", v.parentId()));
         }
@@ -319,10 +382,7 @@ public final class EnforceCommand {
     }
 
     /**
-     * Renders the lifecycle state of a sanction in the recipient's locale. The
-     * state is derived through {@link SanctionState} rather than read from the
-     * persisted flag, so a sanction past its expiry reads as expired even before
-     * the sweep clears the flag.
+     * Renders the lifecycle state of a sanction in the recipient's locale. The state is derived through {@link SanctionState} rather than read from the persisted flag, so a sanction past its expiry reads as expired even before the sweep clears the flag.
      */
     private String statusOf(final CommandSender to, final SanctionView v) {
         return switch (SanctionState.of(v, System.currentTimeMillis())) {
@@ -332,6 +392,7 @@ public final class EnforceCommand {
             case ACTIVE -> messages.plain(to, MessageKey.STATUS_ACTIVE);
             case STAYED -> messages.plain(to, MessageKey.STATUS_STAYED);
             case SUSPENDED -> messages.plain(to, MessageKey.STATUS_SUSPENDED);
+            case UNSIGNED -> messages.plain(to, MessageKey.STATUS_UNSIGNED);
             case EXPIRED -> messages.plain(to, MessageKey.STATUS_EXPIRED);
             case INACTIVE -> messages.plain(to, MessageKey.STATUS_INACTIVE);
         };
@@ -345,7 +406,7 @@ public final class EnforceCommand {
         }
     }
 
-    private void docket(final Ctx ctx, final int page) {
+    private void docket(final Ctx ctx, final int page, final boolean all) {
         final String name = ctx.str("player");
         final CommandSender to = ctx.sender();
         names.resolveAccount(name).thenAccept(account -> {
@@ -353,23 +414,21 @@ public final class EnforceCommand {
                 messages.send(to, MessageKey.DOCKET_UNKNOWN, Arg.s("player", name));
                 return;
             }
-            renderDocket(to, name, account.toString(), page);
+            renderDocket(to, name, account.toString(), page, all);
         });
     }
 
     private void renderDocket(final CommandSender to, final String name, final String uuid,
-                              final int page) {
+                              final int page, final boolean all) {
         final int perPage = 8;
         final int offset = (page - 1) * perPage;
 
-        storage.countSanctions(uuid).thenCompose(total ->
-                        storage.listSanctions(uuid, perPage, offset).thenApply(rows ->
-                                new Object[]{total, rows}))
-                .thenAccept(pair -> {
-                    @SuppressWarnings("unchecked")
-                    final int total = (int) pair[0];
-                    @SuppressWarnings("unchecked")
-                    final List<SanctionView> rows = (List<SanctionView>) pair[1];
+        storage.countSanctions(uuid, all)
+                .thenCombine(storage.listSanctions(uuid, perPage, offset, all),
+                        (count, list) -> new Page<SanctionView>(count, list))
+                .thenAccept(found -> {
+                    final int total = found.total();
+                    final List<SanctionView> rows = found.rows();
                     final int pages = Math.max(1, (total + perPage - 1) / perPage);
 
                     messages.send(to, MessageKey.DOCKET_HEADER,
@@ -397,13 +456,12 @@ public final class EnforceCommand {
         final CommandSender to = ctx.sender();
         final int perPage = 8;
         final int offset = (page - 1) * perPage;
-        storage.countPendingAppeals().thenCompose(total ->
-                        storage.listPendingAppeals(perPage, offset).thenApply(rows ->
-                                new Object[]{total, rows}))
-                .thenAccept(pair -> {
-                    final int total = (int) pair[0];
-                    @SuppressWarnings("unchecked")
-                    final List<AppealView> rows = (List<AppealView>) pair[1];
+        storage.countPendingAppeals()
+                .thenCombine(storage.listPendingAppeals(perPage, offset),
+                        (count, list) -> new Page<AppealView>(count, list))
+                .thenAccept(found -> {
+                    final int total = found.total();
+                    final List<AppealView> rows = found.rows();
                     final int pages = Math.max(1, (total + perPage - 1) / perPage);
                     messages.send(to, MessageKey.APPEALS_HEADER,
                             Arg.n("total", total), Arg.n("page", page), Arg.n("pages", pages));
@@ -419,79 +477,217 @@ public final class EnforceCommand {
                 });
     }
 
+    /**
+     * Hands an appeal verdict to the decision path shared with the web panel, so both entry points apply identical guards, notifications, and lift semantics.
+     */
     private void decide(final Ctx ctx, final String status, final String reason) {
-        final long appealId = ctx.integer("id");
-        final CommandSender actor = ctx.sender();
-        storage.findAppeal(appealId).thenAccept(appeal -> {
-            if (appeal == null) {
-                messages.send(actor, MessageKey.APPEAL_NOT_FOUND, Arg.n("id", appealId));
+        appealDecision.decide(ctx.sender(), ctx.integer("id"), "ACCEPTED".equals(status), reason);
+    }
+
+    /**
+     * Denies an appeal and closes its sanction to further appeal regardless of the round limit.
+     */
+    private void decideFinal(final Ctx ctx, final String reason) {
+        appealDecision.decide(ctx.sender(), ctx.integer("id"), false, true, reason);
+    }
+
+    // ----------------------------------------------------------------------
+    // Evidence
+    // ----------------------------------------------------------------------
+
+    private void evidenceList(final Ctx ctx) {
+        final long id = ctx.integer("id");
+        final CommandSender to = ctx.sender();
+        storage.listAllEvidence(id).thenAccept(rows -> {
+            messages.send(to, MessageKey.EVIDENCE_HEADER, Arg.n("id", id),
+                    Arg.n("count", rows.stream().filter(EvidenceRow::onFile).count()));
+            if (rows.isEmpty()) {
+                messages.send(to, MessageKey.EVIDENCE_EMPTY);
                 return;
             }
-            if (!"PENDING".equals(appeal.status())) {
-                messages.send(actor, MessageKey.APPEAL_ALREADY_DECIDED, Arg.n("id", appealId));
+            for (final EvidenceRow row : rows) {
+                // A removed record stays listed, so its number can be named when it is restored; its link is shown without the click action.
+                if (!row.onFile()) {
+                    messages.send(to, MessageKey.EVIDENCE_ENTRY_REMOVED,
+                            Arg.n("evidence", row.id()),
+                            Arg.s("type", row.type().isEmpty() ? "-" : row.type()),
+                            Arg.c("url", net.kyori.adventure.text.Component.text(row.url(),
+                                    net.kyori.adventure.text.format.NamedTextColor.DARK_GRAY)),
+                            Arg.s("actor", row.removedBy() == null ? "-" : row.removedBy()),
+                            Arg.s("when", WHEN.format(Instant.ofEpochMilli(row.removedAt()))));
+                    continue;
+                }
+                // The link travels as a component: a scalar argument is stripped of ampersands, which would corrupt a query string, and a component can open the link on click.
+                messages.send(to, MessageKey.EVIDENCE_ENTRY,
+                        Arg.n("evidence", row.id()),
+                        Arg.s("type", row.type().isEmpty() ? "-" : row.type()),
+                        Arg.c("url", net.kyori.adventure.text.Component.text(row.url(),
+                                        net.kyori.adventure.text.format.NamedTextColor.AQUA)
+                                .clickEvent(net.kyori.adventure.text.event.ClickEvent.openUrl(row.url()))),
+                        Arg.s("actor", row.addedBy()),
+                        Arg.s("when", WHEN.format(Instant.ofEpochMilli(row.ts()))));
+            }
+        });
+    }
+
+    private void evidenceAdd(final Ctx ctx) {
+        final long id = ctx.integer("id");
+        final CommandSender to = ctx.sender();
+        // The remaining input is a link and an optional kind label; anything after the label is a mistake rather than something to drop silently.
+        final String[] parts = ctx.str("link").trim().split("\\s+", 3);
+        final String url = EvidenceLink.url(parts[0]);
+        final String type = EvidenceLink.type(parts.length > 1 ? parts[1] : null);
+        if (parts.length > 2 || url == null || type == null) {
+            messages.send(to, MessageKey.EVIDENCE_INVALID, Arg.s("value", ctx.str("link")));
+            return;
+        }
+        // The author's rank is kept with the record: it later decides who may remove it, and the author need not be online then.
+        final String rank = ranks.resolve(to);
+        ownRecord(to, id).thenCompose(own -> own
+                ? java.util.concurrent.CompletableFuture.<Long>completedFuture(null)
+                : storage.addEvidence(id, url, type, to.getName(), rank, System.currentTimeMillis())).whenComplete((evidenceId, err) -> {
+            if (err != null) {
+                messages.send(to, MessageKey.ERROR_COMMAND, Arg.s("error", String.valueOf(err.getMessage())));
                 return;
             }
-            storage.decideAppeal(appealId, status, reason, actor.getName(),
-                            System.currentTimeMillis())
-                    .thenAccept(rows -> {
-                        if (rows == 0) {
-                            messages.send(actor, MessageKey.APPEAL_ALREADY_DECIDED,
-                                    Arg.n("id", appealId));
-                            return;
-                        }
-                        final boolean accepted = "ACCEPTED".equals(status);
-                        messages.send(actor,
-                                accepted ? MessageKey.APPEAL_ACCEPTED : MessageKey.APPEAL_DENIED,
-                                Arg.n("id", appealId));
+            // A null identifier is the refusal already reported.
+            if (evidenceId == null) {
+                return;
+            }
+            if (evidenceId <= 0L) {
+                messages.send(to, MessageKey.LIFT_NOT_FOUND, Arg.n("id", id));
+                return;
+            }
+            messages.send(to, MessageKey.EVIDENCE_ADDED, Arg.n("id", id), Arg.n("evidence", evidenceId));
+        });
+    }
 
-                        // The verdict fragment is a rich argument so that each
-                        // recipient reads it in their own locale.
-                        final MessageKey verdictKey = accepted
-                                ? MessageKey.APPEAL_STATUS_ACCEPTED
-                                : MessageKey.APPEAL_STATUS_DENIED;
-
-                        notifications.dispatch(List.of(), MessageKey.NOTIFY_APPEAL_DECISION,
-                                Arg.n("appeal", appealId),
-                                Arg.n("id", appeal.banId()),
-                                Arg.key("verdict", verdictKey),
-                                Arg.s("reviewer", actor.getName()));
-
-                        // The appellant is informed when online; an offline
-                        // appellant learns the outcome from the refusal screen or
-                        // by resubmission, which the duplicate guard prevents
-                        // while a decision stands.
-                        notifyAppellant(appeal.appellant(), appealId, verdictKey, reason);
-
-                        if (accepted) {
-                            // An accepted appeal asserts the sanction was wrongly
-                            // issued or excessive; the lift is a vacatur and the
-                            // record leaves precedent.
-                            lift.lift(actor, appeal.banId(), LiftKind.VACATE,
-                                    reason != null ? reason
-                                            : messages.plain(actor, MessageKey.APPEAL_LIFT_REASON));
-                        }
-                    });
+    private void evidenceRemove(final Ctx ctx) {
+        final long id = ctx.integer("id");
+        final long entry = ctx.integer("entry");
+        final CommandSender to = ctx.sender();
+        // Grants and rank are read here, on the calling thread: they inspect live permissions, and the decision below is taken on a storage thread.
+        final boolean own = to.hasPermission(EvidenceRemoval.PERMISSION_OWN);
+        final boolean foreign = to.hasPermission(EvidenceRemoval.PERMISSION_FOREIGN);
+        final String rank = ranks.resolve(to);
+        disputedRecord(to, id).thenCompose(refused -> refused
+                ? java.util.concurrent.CompletableFuture.<List<EvidenceRow>>completedFuture(null)
+                : storage.listEvidence(id)).thenCompose(rows -> {
+            // A null listing is the refusal already reported.
+            if (rows == null) {
+                return java.util.concurrent.CompletableFuture.<Void>completedFuture(null);
+            }
+            final EvidenceRow row = rows.stream().filter(r -> r.id() == entry).findFirst().orElse(null);
+            if (row == null) {
+                messages.send(to, MessageKey.EVIDENCE_NOT_FOUND, Arg.n("id", id), Arg.n("evidence", entry));
+                return java.util.concurrent.CompletableFuture.<Void>completedFuture(null);
+            }
+            final MessageKey refusal = switch (EvidenceRemoval.decide(row, to.getName(), rank, own, foreign, ranks)) {
+                case ALLOWED -> null;
+                case OWN_GRANT_MISSING -> MessageKey.EVIDENCE_DENY_OWN;
+                case FOREIGN_GRANT_MISSING -> MessageKey.EVIDENCE_DENY_FOREIGN;
+                case OUTRANKED -> MessageKey.EVIDENCE_DENY_RANK;
+            };
+            if (refusal != null) {
+                messages.send(to, refusal, Arg.s("actor", row.addedBy()), Arg.rank(row.addedRank()));
+                return java.util.concurrent.CompletableFuture.<Void>completedFuture(null);
+            }
+            return storage.removeEvidence(id, entry, to.getName(), System.currentTimeMillis()).thenAccept(removed ->
+                    messages.send(to, removed > 0 ? MessageKey.EVIDENCE_REMOVED : MessageKey.EVIDENCE_NOT_FOUND,
+                            Arg.n("id", id), Arg.n("evidence", entry)));
+        }).exceptionally(err -> {
+            messages.send(to, MessageKey.ERROR_COMMAND, Arg.s("error", String.valueOf(err.getMessage())));
+            return null;
         });
     }
 
     /**
-     * Delivers an appeal verdict to the appellant when they are online.
+     * Refuses a change of the evidence of a sanction imposed on the sender. The file of a case is not shaped by its subject in either direction: a removal would withdraw what the sanction rests on, and an addition would satisfy an evidence demand on the issuer's behalf. Rank and grants are not consulted. An unknown sanction is not refused here; the operation reports it.
      *
-     * @param appellant  the appellant name as recorded on submission
-     * @param appealId   the appeal identifier
-     * @param verdictKey the localised verdict fragment
-     * @param reason     the reviewer's reason, or null
+     * @param to the acting sender
+     * @param id the sanction identifier
+     * @return a stage yielding {@code true} when the change was refused and the refusal reported
      */
-    private void notifyAppellant(final String appellant, final long appealId,
-                                 final MessageKey verdictKey, final String reason) {
-        final Player online = Bukkit.getPlayerExact(appellant);
-        if (online == null) {
+    private java.util.concurrent.CompletableFuture<Boolean> ownRecord(final CommandSender to, final long id) {
+        return storage.findSanction(id).thenApply(view -> {
+            if (view == null || !SanctionLift.ownSanction(to, view, nameOf(view.uuid()))) {
+                return Boolean.FALSE;
+            }
+            messages.send(to, MessageKey.ERROR_OWN_SANCTION, Arg.n("id", id));
+            return Boolean.TRUE;
+        });
+    }
+
+    private void evidenceRestore(final Ctx ctx) {
+        final long id = ctx.integer("id");
+        final long entry = ctx.integer("entry");
+        final CommandSender to = ctx.sender();
+        ownRecord(to, id).thenCompose(refused -> refused
+                ? java.util.concurrent.CompletableFuture.<Integer>completedFuture(null)
+                : storage.restoreEvidence(id, entry, to.getName(), System.currentTimeMillis())).whenComplete((rows, err) -> {
+            if (err != null) {
+                messages.send(to, MessageKey.ERROR_COMMAND, Arg.s("error", String.valueOf(err.getMessage())));
+                return;
+            }
+            // A null count is the refusal already reported.
+            if (rows == null) {
+                return;
+            }
+            messages.send(to, rows > 0 ? MessageKey.EVIDENCE_RESTORED : MessageKey.EVIDENCE_NOT_FOUND,
+                    Arg.n("id", id), Arg.n("evidence", entry));
+        });
+    }
+
+    private void evidencePurge(final Ctx ctx) {
+        final long id = ctx.integer("id");
+        final long entry = ctx.integer("entry");
+        final CommandSender to = ctx.sender();
+        // A purge erases part of the record for good, so it is left to the console: the one sender no in-game grant produces.
+        if (!(to instanceof org.bukkit.command.ConsoleCommandSender)) {
+            messages.send(to, MessageKey.EVIDENCE_PURGE_CONSOLE);
             return;
         }
-        messages.send(online, MessageKey.APPEAL_DECIDED_SUBJECT,
-                Arg.n("appeal", appealId),
-                Arg.key("verdict", verdictKey),
-                Arg.s("reason", reason != null ? reason : "-"));
+        storage.purgeEvidence(id, entry, to.getName(), System.currentTimeMillis()).whenComplete((rows, err) -> {
+            if (err != null) {
+                messages.send(to, MessageKey.ERROR_COMMAND, Arg.s("error", String.valueOf(err.getMessage())));
+                return;
+            }
+            messages.send(to, rows > 0 ? MessageKey.EVIDENCE_PURGED : MessageKey.EVIDENCE_NOT_FOUND,
+                    Arg.n("id", id), Arg.n("evidence", entry));
+        });
+    }
+
+    /**
+     * Files the claim of a staff member against a sanction through the decision path, which reports the outcome, and records the case for identifier completion.
+     */
+    private void contest(final Ctx ctx, final org.synergyst.minutiae.storage.AppealGround ground) {
+        appealDecision.contest(ctx.sender(), ctx.integer("id"), ground, ctx.str("text")).thenAccept(appealId -> {
+            if (appealId > 0L) {
+                recents.recordAppeal(appealId, null);
+            }
+        });
+    }
+
+    /**
+     * Refuses the removal of evidence from a sanction imposed on the sender, or from one contested in a pending appeal. The file of a contested sanction is kept as it stood when the appeal was filed; adding to it and restoring a removed record stay open, since each is visible by its timestamp. The console is exempt from the second refusal.
+     *
+     * @param to the acting sender
+     * @param id the sanction identifier
+     * @return a stage yielding {@code true} when the removal was refused and the refusal reported
+     */
+    private java.util.concurrent.CompletableFuture<Boolean> disputedRecord(final CommandSender to, final long id) {
+        return ownRecord(to, id).thenCompose(refused -> {
+            if (refused || to instanceof org.bukkit.command.ConsoleCommandSender) {
+                return java.util.concurrent.CompletableFuture.completedFuture(refused);
+            }
+            return storage.pendingAppeal(id).thenApply(pending -> {
+                if (pending == 0L) {
+                    return Boolean.FALSE;
+                }
+                messages.send(to, MessageKey.ERROR_HOLD, Arg.n("id", id), Arg.n("appeal", pending));
+                return Boolean.TRUE;
+            });
+        });
     }
 
     private List<String> completePlayers(final CompleteCtx ctx) {

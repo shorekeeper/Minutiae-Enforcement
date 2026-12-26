@@ -11,17 +11,9 @@ website: 'https://synergyst.org'
 # ==========================================================================
 # Permission registry.
 # --------------------------------------------------------------------------
-# Leaf nodes default to false and are granted through one of two bundle nodes:
-# 'minutiae.staff' aggregates the day-to-day moderation surface, and
-# 'minutiae.admin' (operator default) aggregates everything including
-# destructive and reload capabilities. Behavioural and directive annotation
-# permissions follow the convention minutiae.annotation.<name>.
+# Leaf nodes default to false and are granted through one of two bundle nodes: 'minutiae.staff' aggregates the day-to-day moderation surface, and 'minutiae.admin' (operator default) aggregates everything including destructive and reload capabilities. Behavioural and directive annotation permissions follow the convention minutiae.annotation.<name>.
 #
-# Registered leaf defaults of false apply to operators as well; an operator
-# receives a leaf only through the admin bundle chain. Every bundle name and
-# every leaf name must therefore appear exactly once in this file: a duplicate
-# mapping key silently replaces its predecessor during YAML parsing, severing
-# the grant chain without any load-time error.
+# Registered leaf defaults of false apply to operators as well; an operator receives a leaf only through the admin bundle chain. Every bundle name and every leaf name must therefore appear exactly once in this file: a duplicate mapping key silently replaces its predecessor during YAML parsing, severing the grant chain without any load-time error.
 # ==========================================================================
 permissions:
 
@@ -37,7 +29,6 @@ permissions:
       minutiae.commute.aggravate: true
       minutiae.waive: true
       minutiae.annotation.shadow: true
-      minutiae.annotation.ip-lock: true
       minutiae.annotation.remand: true
       minutiae.annotation.backdate: true
       minutiae.annotation.as: true
@@ -49,6 +40,13 @@ permissions:
       minutiae.lift.bulk: true
       minutiae.lift.reinstate: true
       minutiae.command.alam.rearm: true
+      minutiae.command.alam: true
+      minutiae.command.alam.validate: true
+      minutiae.command.alam.arm: true
+      minutiae.command.docket.expunged: true
+      minutiae.appeal.final: true
+      minutiae.appeal.reopen: true
+      minutiae.evidence.restore: true
 
   minutiae.staff:
     description: 'Standard moderation surface.'
@@ -58,6 +56,10 @@ permissions:
       minutiae.command.lift: true
       minutiae.command.info: true
       minutiae.command.docket: true
+      minutiae.command.evidence: true
+      minutiae.evidence.remove.own: true
+      minutiae.evidence.remove.foreign: true
+      minutiae.command.cosign: true
       minutiae.command.ping: true
       minutiae.command.rules: true
       minutiae.command.layouts: true
@@ -87,6 +89,7 @@ permissions:
       minutiae.annotation.tariff: true
       minutiae.annotation.waive: true
       minutiae.appeal.submit: true
+      minutiae.appeal.contest: true
       minutiae.appeal.review: true
       minutiae.annotation.weave: true
       minutiae.annotation.probation: true
@@ -95,6 +98,8 @@ permissions:
       minutiae.annotation.expunge: true
       minutiae.annotation.review: true
       minutiae.annotation.suspended: true
+      minutiae.annotation.depart: true
+      minutiae.annotation.consecutive: true
       minutiae.lift.pardon: true
       minutiae.lift.served: true
       minutiae.lift.foreign: true
@@ -113,6 +118,17 @@ permissions:
   minutiae.command.verbose:     { description: 'Toggle verbose reports.',     default: false }
   minutiae.command.alam:        { description: 'Inspect and simulate automata.', default: op }
   minutiae.command.alam.rearm: { description: 'Rearm a tripped automaton breaker.', default: op }
+  minutiae.command.alam.validate: { description: 'Validate a definition source.', default: op }
+  minutiae.command.alam.arm: { description: 'Arm or disarm an automaton at runtime.', default: op }
+  minutiae.command.docket.expunged: { description: 'View expunged docket entries.', default: op }
+  minutiae.command.evidence: { description: 'List and add the evidence of a sanction.', default: false }
+  minutiae.evidence.remove.own: { description: 'Remove evidence the sender added.', default: false }
+  minutiae.evidence.remove.foreign: { description: 'Remove evidence added by a junior rank.', default: false }
+  minutiae.evidence.restore: { description: 'Restore a removed evidence record.', default: op }
+  minutiae.command.cosign: { description: 'Give the second signature to a sanction.', default: false }
+  minutiae.appeal.final: { description: 'Deny an appeal with finality.', default: op }
+  minutiae.appeal.contest: { description: 'Open or enter an appeal as a staff member.', default: false }
+  minutiae.appeal.reopen: { description: 'Reopen a sanction to appeal.', default: op }
 
   minutiae.commute.mitigate:  { description: 'Commute toward a lighter measure.',  default: false }
   minutiae.commute.aggravate: { description: 'Commute toward a harsher measure.',  default: op }

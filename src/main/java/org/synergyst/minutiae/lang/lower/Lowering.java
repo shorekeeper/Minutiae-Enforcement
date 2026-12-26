@@ -22,22 +22,13 @@ import java.util.Map;
 /**
  * Lowers verified residual values onto the runtime vocabulary.
  *
- * <p>Lowering is a pure structural translation with no failure modes of its
- * own: every shape it consumes was established by elaboration and every
- * dynamic bound by verification. It produces two artifact families:
+ * <p>Lowering is a pure structural translation with no failure modes of its own: every shape it consumes was established by elaboration and every dynamic bound by verification. It produces two artifact families:
  * <ul>
- *   <li>{@link LayoutDefinition} values, ingested by the layout registry
- *       through the same path as file-authored definitions;</li>
- *   <li>{@link RulePlan} values grouped per automaton, consumed by the
- *       dispatch engine.</li>
+ *   <li>{@link LayoutDefinition} values, ingested by the layout registry through the same path as file-authored definitions;</li>
+ *   <li>{@link RulePlan} values grouped per automaton, consumed by the dispatch engine.</li>
  * </ul>
  *
- * <p>Event names are mapped onto the runtime {@link EventKind} enumeration;
- * the mapping is total because the event catalogue and the enumeration are
- * maintained together. Trigger variants reduce to primitive plan data;
- * duration terms reduce to millisecond spans; the {@code GroupBy} variants
- * reduce to partition selectors. Event record shapes are interned per event
- * so that all plans of a unit share one shape instance per event type.
+ * <p>Event names are mapped onto the runtime {@link EventKind} enumeration; the mapping is total because the event catalogue and the enumeration are maintained together. Trigger variants reduce to primitive plan data; duration terms reduce to millisecond spans; the {@code GroupBy} variants reduce to partition selectors. Event record shapes are interned per event so that all plans of a unit share one shape instance per event type.
  */
 public final class Lowering {
 
@@ -95,12 +86,13 @@ public final class Lowering {
             shapes[i] = shapeOf(ev);
         }
         return new RulePlan(rule.name(), kinds, shapes,
-                lowerTrigger(rule.trigger()), rule.guard(), rule.verdict());
+                lowerTrigger(rule.trigger()), rule.guard(), rule.verdict(), rule.exclusive());
     }
 
     private TriggerPlan lowerTrigger(final Value.VariantV trigger) {
         return switch (trigger.ctor()) {
             case "Atomic" -> TriggerPlan.Atomic.INSTANCE;
+            case "Cooled" -> new TriggerPlan.Cooled(((Value.DurV) trigger.field(0)).value().millis());
             case "Repeated" -> new TriggerPlan.Repeated(
                     (int) ((Value.IntV) trigger.field(0)).value(),
                     ((Value.DurV) trigger.field(1)).value().millis(),
@@ -133,8 +125,7 @@ public final class Lowering {
     }
 
     private static EventKind kindOf(final String eventName) {
-        // The catalogue and the enumeration are maintained together; the
-        // upper-cased event name is the enumeration constant by convention.
+        // The catalogue and the enumeration are maintained together; the upper-cased event name is the enumeration constant by convention.
         return EventKind.valueOf(eventName.toUpperCase(Locale.ROOT));
     }
 
@@ -153,9 +144,7 @@ public final class Lowering {
         final String reason = ((Value.TextV) layout.field("reason")).value();
         final Measure measure = Measure.parse(((Value.VariantV) layout.field("measure")).ctor());
 
-        // The temporal invariant was verified: a Fixed term appears exactly
-        // when the measure is temporal, and lowers to its span; both other
-        // classes lower to the absence of a declared duration.
+        // The temporal invariant was verified: a Fixed term appears exactly when the measure is temporal, and lowers to its span; both other classes lower to the absence of a declared duration.
         final Value.VariantV durationTerm = (Value.VariantV) layout.field("duration");
         final DurationSpec duration = durationTerm.ctor().equals("Fixed")
                 ? ((Value.DurV) durationTerm.field(0)).value()
@@ -185,8 +174,7 @@ public final class Lowering {
     }
 
     /**
-     * Renders one annotation variant as its configuration-surface token.
-     * Command-scoped variants were rejected by verification and cannot occur.
+     * Renders one annotation variant as its configuration-surface token. Command-scoped variants were rejected by verification and cannot occur.
      */
     private static RawAnnotation annotationToken(final Value.VariantV a) {
         return switch (a.ctor()) {

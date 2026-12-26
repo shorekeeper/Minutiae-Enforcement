@@ -1,0 +1,130 @@
+// Unit: fingerprint evidence on events other than Evasion.
+// fingerprint_score(Account) -> Real is a QUERY built-in backed by a cache. A miss answers 0.0 and schedules a fill, which scores the live connection of the player; an entry older than 30 seconds is refreshed in the background while the stale value is served. The first read for an account is therefore always 0.0.
+// The unit handles that by reading the score once at login, where the value is discarded, and deciding on later events.
+
+// Elab: map() is typed at its call site; the lambda has no expected type from context, so its result type is inferred from the body (Text), giving Text[].
+// Eval: the intrinsic runs at compile time through the shared intrinsic table; the constant holds { "TNT", "FIRE", "RESPAWN_ANCHOR" }. The Place event supplies the material name in upper case.
+const Text[] HAZARDS = map({ "tnt", "fire", "respawn_anchor" }, (b) -> upper(b));
+
+const Int SUSPECT_PCT = 70;
+const Int STRONG_PCT  = 90;
+
+// Real is not an admissible template parameter type (E028), so the threshold travels as an Int percentage and is converted with to_real(); Int and Real never mix in one operator.
+// Elab: a guard template body is typed (Event) -> Bool under QUERY, which admits the built-in.
+template<Int PCT>
+where {
+    PCT >= 0;
+    PCT <= 100;
+}
+guard suspect_at = (e) -> fingerprint_score(e.subject) * 100.0 >= to_real(PCT);
+
+// Range specialisation over Int. The cache keeps answering for an account that has left, so the upper band also requires the subject to be connected.
+// Selection: suspect_at<STRONG_PCT> (90) selects this body; suspect_at<SUSPECT_PCT> (70) the primary. Constant arguments are evaluated at the instantiation site.
+template<> guard suspect_at<90..100> = (e) ->
+    is_online(e.subject) && fingerprint_score(e.subject) * 100.0 >= to_real(PCT);
+
+// A sequence over two events: guard and verdict take one parameter per declared event, in declaration order.
+// Step<E> is valid only as a construction target; its single field is typed (E) -> Bool under QUERY although the trigger itself is elaborated under PURE: a lambda body receives the effect of the function type it is checked against. The step guards are captured, not run, at compile time.
+// Eval: V002 requires at least two steps and position-wise equal events. Lower: Sequence(600000 ms, SUBJECT, [LOGIN, CHAT]); the rule is indexed under both event kinds.
+// Dispatch, step 1 (Login, main thread): the guard reads fingerprint_score(), which answers 0.0 on the miss and starts the fill; ">= 0.0" admits every login. The read exists for its side effect on the cache.
+// Dispatch, step 2 (Chat, asynchronous chat thread): the first chat line within ten minutes that satisfies the guard completes the sequence. A line that fails it leaves the partial match in place; a new Login re-anchors it. After completion the partition is reset, so the rule fires at most once per login.
+// '~' takes a literal pattern: it is compiled once at elaboration (E043 when malformed), matched with a substring search, and scanned by R010 for nested unbounded quantifiers. The lexer has no escape for '.', so the literal dot is written as a character class.
+// Verdict: substring() bounds are checked at run time; min(length(flat), 32) keeps them valid. The target is the subject of the completing event.
+rule<Login, Chat> suspect_first_words {
+    condition {
+        trigger = Trigger::Sequence {
+            .within   = 10m,
+            .group_by = GroupBy::Subject,
+            .steps    = {
+                Step<Login> { .guard = (l) -> fingerprint_score(l.subject) >= 0.0 },
+                Step<Chat>  { .guard = (c) -> suspect_at<SUSPECT_PCT>(c) && (c.length > 40 || lower(c.message) ~ "(discord[.]gg|https?://)") },
+            },
+        };
+        guard = (l, c) -> is_online(c.subject) && l.ip != "";
+    }
+    => verdict = (l, c) -> Sanction {
+        .target      = c.subject,
+        .layout      = "",
+        .cite        = { P.2.4 },
+        .measure     = Measure::MUTE,
+        .duration    = Duration::Fixed(30m),
+        .escalation  = Escalation::None,
+        .annotations = {
+            Annotation::Silent,
+            Annotation::Notify("staff"),
+            Annotation::Reason(concat("first message of a suspected alternate account: ", excerpt)),
+        },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    } where {
+        flat    = replace(trim(c.message), "\n", " "),
+        excerpt = substring(flat, 0, min(length(flat), 32)),
+    };
+}
+
+// Trigger: Repeated(3, 60000 ms, SUBJECT). The guard runs on every placement and only a passing one enters the window; the window is cleared when it triggers.
+// The guard orders the cheap list test before the instantiation; '&&' short-circuits, so the score is read only for a hazard block.
+rule<Place> suspect_hazard {
+    condition {
+        trigger = Trigger::Repeated {
+            .count    = 3,
+            .within   = 1m,
+            .group_by = GroupBy::Subject,
+        };
+        guard = (e) -> contains(HAZARDS, e.block) && suspect_at<STRONG_PCT>(e);
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.3.1 },
+        .measure     = Measure::QUARANTINE,
+        .duration    = Duration::Fixed(30m),
+        .escalation  = Escalation::None,
+        .annotations = {
+            Annotation::Silent,
+            Annotation::Notify("staff"),
+            Annotation::Reason(concat("hazard placement by a suspected alternate account: ", lower(e.block))),
+        },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+// GroupBy::Field("ip") partitions the window by the text of an event field: the count accrues across accounts that share an address, and across repeated logins of one account. The field name is not checked against the event at load; an unknown name puts every event into one partition.
+// The guard runs before the window, so a login without an address never enters it.
+// DryRun::Forced: the firing is resolved and previewed and never applied, whatever the arming of the automaton. The preview goes to the console and the firing is recorded with decision DRY_RUN; no staff notification is sent for a dry run.
+// The sanction still has to be well formed: CENSURE is instantaneous and takes Duration::Permanent (R006).
+rule<Login> address_fanout {
+    condition {
+        trigger = Trigger::Repeated {
+            .count    = 4,
+            .within   = 15m,
+            .group_by = GroupBy::Field("ip"),
+        };
+        guard = (e) -> e.ip != "" && !starts_with(e.ip, "127.");
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.5.1 },
+        .measure     = Measure::CENSURE,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::None,
+        .annotations = {
+            Annotation::Reason(concat("address fan-out: fourth login within 15m from ", e.ip)),
+        },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::Forced,
+    };
+}
+
+// Two automata: arming, throttle and breaker are per automaton, so the report-only rule cannot spend the limit of the enforcing ones.
+automaton presence_watch {
+    priority 15;
+    use suspect_first_words;
+    use suspect_hazard;
+}
+
+automaton address_tripwire {
+    use address_fanout;
+}

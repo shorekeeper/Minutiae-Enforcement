@@ -5,27 +5,16 @@ import java.util.List;
 /**
  * An expression of the definition language.
  *
- * <p>Every expression denotes a value; the language has no expression-level
- * side effects. Effect capability (pure computation versus environment query)
- * is a property of the position in which an expression is elaborated, not of
- * its syntax.
+ * <p>Every expression denotes a value; the language has no expression-level side effects. Effect capability (pure computation versus environment query) is a property of the position in which an expression is elaborated, not of its syntax.
  *
  * <p>Structural notes:
  * <ul>
- *   <li>{@link Member} covers both record field access and named-value
- *       composition; the two are distinguished by elaboration from the
- *       receiver's type.</li>
- *   <li>{@link RecordLit} with a null target is an anonymous record literal
- *       whose type is supplied by the expected type of its position.</li>
- *   <li>{@link Instantiate} arguments are compile-time expressions; their
- *       admissibility against the target's parameter kinds is verified during
- *       elaboration.</li>
- *   <li>{@link Select} is the ordered conditional: the body of the first
- *       branch whose condition holds, or the mandatory fallback.</li>
- *   <li>{@link Where} introduces sequential local bindings visible to the
- *       body; each binding is evaluated once.</li>
- *   <li>An {@link Arm} may carry a guard, evaluated after its pattern matches;
- *       a guarded arm does not contribute to exhaustiveness.</li>
+ *   <li>{@link Member} covers both record field access and named-value composition; the two are distinguished by elaboration from the receiver's type.</li>
+ *   <li>{@link RecordLit} with a null target is an anonymous record literal whose type is supplied by the expected type of its position.</li>
+ *   <li>{@link Instantiate} arguments are compile-time expressions; their admissibility against the target's parameter kinds is verified during elaboration.</li>
+ *   <li>{@link Select} is the ordered conditional: the body of the first branch whose condition holds, or the mandatory fallback.</li>
+ *   <li>{@link Where} introduces sequential local bindings visible to the body; each binding is evaluated once.</li>
+ *   <li>An {@link Arm} may carry a guard, evaluated after its pattern matches; a guarded arm does not contribute to exhaustiveness.</li>
  * </ul>
  */
 public sealed interface Expr permits Expr.IntLit, Expr.RealLit, Expr.BoolLit,
@@ -82,8 +71,7 @@ public sealed interface Expr permits Expr.IntLit, Expr.RealLit, Expr.BoolLit,
     }
 
     /**
-     * A record construction. {@code target} names the constructed type (a
-     * name, path, or instantiation) and is null for an anonymous literal.
+     * A record construction. {@code target} names the constructed type (a name, path, or instantiation) and is null for an anonymous literal.
      */
     record RecordLit(Expr target, List<FieldInit> fields, Pos pos) implements Expr {
     }
@@ -101,16 +89,13 @@ public sealed interface Expr permits Expr.IntLit, Expr.RealLit, Expr.BoolLit,
     }
 
     /**
-     * An ordered conditional. Branches are tried in source order; the body of
-     * the first branch whose condition holds is the value, and {@code otherwise}
-     * is the value when no condition holds.
+     * An ordered conditional. Branches are tried in source order; the body of the first branch whose condition holds is the value, and {@code otherwise} is the value when no condition holds.
      */
     record Select(List<Branch> branches, Expr otherwise, Pos pos) implements Expr {
     }
 
     /**
-     * A body evaluated under sequential local bindings. Each binding may
-     * reference the bindings before it; the body may reference all of them.
+     * A body evaluated under sequential local bindings. Each binding may reference the bindings before it; the body may reference all of them.
      */
     record Where(Expr body, List<Binding> bindings, Pos pos) implements Expr {
     }

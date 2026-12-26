@@ -3,16 +3,9 @@ package org.synergyst.minutiae.chat;
 /**
  * Fixed-capacity ring buffer of a single player's recent chat lines.
  *
- * <p>The buffer is a structure of arrays: a primitive {@code long} array of
- * timestamps parallel to a {@code String} array of line bodies. Recording pushes
- * a line at the head, overwriting the oldest entry when full, so the buffer
- * retains at most its capacity of the most recent lines with no per-record
- * allocation and no boxing. Snapshotting materialises the retained lines in
- * chronological order into freshly allocated parallel arrays.
+ * <p>The buffer is a structure of arrays: a primitive {@code long} array of timestamps parallel to a {@code String} array of line bodies. Recording pushes a line at the head, overwriting the oldest entry when full, so the buffer retains at most its capacity of the most recent lines with no per-record allocation and no boxing. Snapshotting materialises the retained lines in chronological order into freshly allocated parallel arrays.
  *
- * <p>The buffer is not internally synchronised. All access is serialised by the
- * owning service under a per-ring monitor, so a single writer on the chat thread
- * never races a snapshot on the dispatch thread.
+ * <p>The buffer is not internally synchronised. All access is serialised by the owning service under a per-ring monitor, so a single writer on the chat thread never races a snapshot on the dispatch thread.
  */
 final class ChatRing {
 
@@ -40,6 +33,15 @@ final class ChatRing {
         if (count < stamps.length) {
             count++;
         }
+        lastActivity = now;
+    }
+
+    /**
+     * Stamps the last-activity time without recording a line, so the retained lines are left intact.
+     *
+     * @param now the activity timestamp in epoch milliseconds
+     */
+    void touch(final long now) {
         lastActivity = now;
     }
 

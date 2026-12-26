@@ -1,0 +1,172 @@
+// Unit: the fingerprint model as the automaton layer sees it. The comments describe the pipeline that produces the Evasion score; the rules respond to the bands of that score.
+//
+// 1. Collection. SessionRegistry keeps one Session per account: address and name from pre-login; locale, client brand, protocol version, view distance and main hand from join; skin parts from the client-options packet. The entry outlives the disconnect for maintenance.session-grace (300 s), so a sanction issued right after a quit still finds it. SessionAuditListener writes, on every join, a session interval (login, logout, address), one hit in the hour-of-day histogram, and one row of address history.
+//
+// 2. Capture. Signals are stored only when a sanction of a connection-blocking measure (SUSPENSION, CUSTODY) is issued, as rows of the 'signals' table tied to that sanction. An account sanctioned while it had no session stores nothing and can never be matched. Signal types, with the prior belief Beta(mean * count, (1 - mean) * count) over m = P(value agrees | same person), the evidential half-life, and the dependence family with its specificity rank:
+//      ip-full          mean 0.55  count 12  half-life 14 d    ADDRESS rank 0
+//      ip-subnet        mean 0.40  count 10  half-life 30 d    ADDRESS rank 1    /24 for IPv4, /64 for IPv6
+//      ip-rdns          mean 0.45  count  8  half-life 30 d    ADDRESS rank 2    digit-normalised PTR host; only with fingerprint.reverse-dns
+//      ip-asn           mean 0.30  count  8  half-life 120 d   ADDRESS rank 3    only for an address inside a fingerprint.network entry
+//      name-pattern     mean 0.45  count  8  no decay          independent       the name with every digit replaced by '#'
+//      client-brand     mean 0.35  count  8  half-life 90 d    CLIENT rank 0
+//      client-protocol  mean 0.35  count  6  half-life 60 d    CLIENT rank 1
+//      locale           mean 0.30  count  8  half-life 365 d   independent
+//      skin-parts       mean 0.30  count  6  half-life 120 d   independent
+//      view-distance    mean 0.20  count  6  half-life 60 d    independent
+//      main-hand        mean 0.10  count  6  half-life 365 d   independent
+//    The values of fingerprint.weights are stored beside each signal and are not read by the model.
+//
+// 3. Probe. At pre-login only the address and the name exist, so the probe holds ip-full, ip-subnet, name-pattern, plus ip-asn and ip-rdns when available. The client-side types are captured and never probed at login: they take part in clustering only.
+//
+// 4. Candidates. A candidate is an account under an active, unexpired, not stayed SUSPENSION or CUSTODY that agrees with the probe on at least one type and value. A sanction awaiting its second signature is not in force and yields no candidate. The connecting account itself and every pair recorded as distinct persons are excluded.
+//
+// 5. Observations. Per probe type and candidate: an agreement when any stored value equals the probe value, otherwise a disagreement against the most recent stored value; a type the candidate never stored yields nothing.
+//
+// 6. Weights, in bits (Fellegi-Sunter). Agreement: log2(m / u). Disagreement: log2((1 - m) / (1 - u)).
+//      m   the conservative reliability: mean - z * sd of the belief, z = evidence.shrinkage-z (0.8). With the priors: ip-full 0.44, ip-subnet 0.28, name-pattern 0.32.
+//      u   the chance that two distinct people share the value: bearers / N, where bearers is the number of sanctioned accounts storing the value and N the number of accounts that ever received a sanction. Both come from an aggregate rebuilt every maintenance.frequency-refresh seconds; a value stored after the last rebuild counts as borne by one account. u is never below 1 / max(N, 2).
+//    Each weight is clamped to +-evidence.weight-cap-bits (12), multiplied by 2^(-age / half-life) with age counted from the issue time of the candidate's sanction, and, for ADDRESS types on a datacenter address, by evidence.datacenter-attenuation (0.3).
+//
+// 7. Dependence gating. Types of one family are not independent, so a family contributes at most two observations: its most specific agreement, and the coarsest disagreement that is more specific than that agreement. Everything else in the family weighs zero. A family without an agreement contributes its coarsest disagreement only.
+//
+// 8. Posterior. S = log2(p / (1 - p)) + sum of weights, with p = evidence.prior-evasion-rate (0.001, about -9.96 bits). P = 1 / (1 + 2^(-S)). The candidate with the highest P is the assessment.
+//
+// 9. Behavioural adjustment, applied to the best candidate only, from the session intervals and hour histograms of both accounts: +0.75 bit per handoff (one account leaves and the other joins from the same address within 120 s, at most 8), -1.0 bit per pair of overlapping sessions (at most 6), up to +0.5 bit for hour-of-day cosine similarity above 0.6; the sum is clamped to +-6 bits. An account without a recorded interval gets no adjustment, which is the case of a first login.
+//
+// 10. Publication. Every assessment is published as an Evasion event with fields score = P and banned = the candidate's UUID. At P >= evidence.flag-threshold (0.90) holders of minutiae.fingerprint.alert are alerted and the alert is retained (256 accounts) with the types whose agreement carried weight. An assessment slower than fingerprint.assess-timeout-ms is abandoned and the login proceeds unscored.
+//
+// 11. Learning. "/me-ban fingerprint adjudicate <name> match" adds one to alpha of every retained type; "distinct" adds one to beta and records the pair as distinct persons. The beliefs are persisted and the model is rebuilt at once. Only m moves: ten confirmations raise the ip-full estimate from about 0.44 to about 0.68, which is +0.6 bit per agreement. u is not learned; it follows the corpus.
+//
+// 12. Clusters. Built on demand for the panel (HKEY_FINGERPRINTS/Clusters) from every stored signal of every type. A value of a hard-eligible type (ip-full, name-pattern) borne by at most 3 accounts unions its bearers. Any other value borne by at most 12 accounts adds log2(N / bearers) bits to each pair of groups it connects, and a pair is merged at 8 accumulated bits. A value with more bearers is discarded. Clusters are a display aid: neither the score nor this language reads them.
+//
+// Worked figures for N = 1000 sanctioned accounts, fresh signals, values unique to the candidate (hand-computed from the priors, rounded):
+//      same address and same name pattern        -9.96 + 8.78 + 8.31           = +7.1 bits   P = 0.99
+//      same subnet and same name pattern         -9.96 + 8.14 - 0.84 + 8.31    = +5.7 bits   P = 0.98
+//      same address, different name pattern      -9.96 + 8.78 - 0.55           = -1.7 bits   P = 0.23
+//      same name pattern, different network      -9.96 + 8.31 - 0.48           = -2.1 bits   P = 0.19
+//    One agreement never reaches the flag threshold by itself: a single weight is capped at 12 bits, which leaves P below 0.75. Two independent rare agreements do. The agreement weight grows with log2(N): below roughly 250 sanctioned accounts even the first row stays under 0.90.
+
+// const-decl = "const" type IDENT "=" expr ";"
+// The bands are integer percentages. FLAG_PCT repeats fingerprint.evidence.flag-threshold; nothing ties the two at load, so a changed threshold must be repeated here.
+const Int STRONG_PCT = 98;
+const Int FLAG_PCT   = 90;
+const Int WEAK_PCT   = 60;
+const Duration RELOG_COOLDOWN = 10m;
+
+// transform-decl = "transform" "<" type "->" type ">" IDENT "=" expr ";"
+// A transform is a pure unary function value bound in the root environment. It is the input of an expansion and also callable by name from a guard or a verdict: the call is typed by the transform's function type, and at dispatch the interpreter finds the closure through the environment the rule closures captured.
+// round() is the explicit Real -> Int conversion; 0.895 and above reads as 90.
+transform<Real -> Int> to_pct = (s) -> round(s * 100.0);
+transform<Int -> Text> pct_text = (p) -> concat(text(p), "%");
+
+// Two independent rare agreements (rows one and two of the table). The response is a dated suspension; the standard of proof of SUSPENSION (0.80) lies below the band.
+// Trigger: Cooled over the subject; the guard runs first, so only a passing event starts the span, and a relog inside it yields COOLING.
+// exclusive: the event is not offered to the rules ordered after this one.
+// Issuance happens on the pre-login thread before the subject is online, so the removal of the subject is not guaranteed for this login; the access guard refuses the next one.
+rule<Evasion> two_agreements exclusive {
+    condition {
+        trigger = Trigger::Cooled { .every = RELOG_COOLDOWN };
+        guard   = (e) -> to_pct(e.score) >= STRONG_PCT;
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.5.1 },
+        .measure     = Measure::SUSPENSION,
+        .duration    = Duration::Fixed(14d),
+        .escalation  = Escalation::None,
+        .annotations = {
+            Annotation::Silent,
+            Annotation::Notify("staff"),
+            Annotation::Reason(concat("ban evasion, ", concat(pct_text.to_pct(e.score), concat(" match with ", e.banned)))),
+        },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+// The band between the flag threshold and the strong band: staff hold an alert for this login and can adjudicate it. The response is a short quarantine, which is applied on join from storage and therefore does not depend on the subject being online at issuance.
+// member = postfix "." IDENT
+// "pct_text.to_pct" is one Member node. Its receiver is a pure unary function, so elaboration reads it as composition, not field access: to_pct must be a pure unary function whose result (Int) is assignable to the receiver's parameter. The node has type (Real) -> Text and is applied to e.score.
+// Verify: the reason text depends on the event; the verifier sees the Reason constructor with an unknown argument, and Reason has no catalogue entry to validate.
+rule<Evasion> flagged_login exclusive {
+    condition {
+        trigger = Trigger::Cooled { .every = RELOG_COOLDOWN };
+        guard   = (e) -> pct >= FLAG_PCT && pct < STRONG_PCT
+            where { pct = to_pct(e.score) };
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.5.1 },
+        .measure     = Measure::QUARANTINE,
+        .duration    = Duration::Fixed(1h),
+        .escalation  = Escalation::None,
+        .annotations = {
+            Annotation::Silent,
+            Annotation::Notify("staff"),
+            Annotation::Reason(concat("flagged login (", concat(pct_text.to_pct(e.score), concat("), awaiting adjudication of ", e.subject_name)))),
+        },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+// The band a single strong agreement plus behavioural evidence can reach. DryRun::Forced: the firing is previewed on the console and recorded with decision DRY_RUN, never applied, whatever the arming of the automaton. The firing log then shows how often the model lands in this band before a live response is chosen for it.
+// CENSURE is instantaneous and takes Duration::Permanent (R006); its standard of proof (0.50) lies below the band.
+rule<Evasion> weak_signal {
+    condition {
+        trigger = Trigger::Cooled { .every = RELOG_COOLDOWN };
+        guard   = (e) -> pct >= WEAK_PCT && pct < FLAG_PCT
+            where { pct = to_pct(e.score) };
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.5.1 },
+        .measure     = Measure::CENSURE,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::None,
+        .annotations = {
+            Annotation::Reason(concat("weak evasion signal, ", pct_text.to_pct(e.score))),
+        },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::Forced,
+    };
+}
+
+// The score read again after the join. fingerprint_score() runs the same assessment for the connected player, without reverse DNS, behind a 30 s cache; the first read for an account answers 0.0 and starts the fill.
+// The value can exceed the login score: by this point the session interval of this login is recorded, so a handoff from the candidate's last session on the same address counts (+0.75 bit), and the hour histogram holds this login.
+// The standard of proof is applied to Evasion events only. On a Chat event the guard is the only bar, so the threshold is written here in full.
+// precedent() keeps the rule away from a subject the login rules already sanctioned under P.5.1; on a cache miss it answers 0 and the executor's repeat refusal covers the gap.
+rule<Chat> rescored_after_join {
+    condition {
+        trigger = Trigger::Cooled { .every = RELOG_COOLDOWN };
+        guard   = (e) -> fingerprint_score(e.subject) >= 0.90 && precedent(e.subject, P.5.1) == 0;
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.5.1 },
+        .measure     = Measure::QUARANTINE,
+        .duration    = Duration::Fixed(1h),
+        .escalation  = Escalation::None,
+        .annotations = {
+            Annotation::Silent,
+            Annotation::Notify("staff"),
+            Annotation::Reason(concat("evasion score crossed the flag threshold after join: ", e.subject_name)),
+        },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+// automaton-decl = "automaton" IDENT [ ":" IDENT ] "{" { auto-item } "}"
+// The three Evasion rules have disjoint guards and keep their declaration order inside one priority. Loaded beside fingerprint_evasion.alam (priority 50, exclusive rules), that unit claims the Evasion events first.
+automaton fingerprint_model_watch {
+    priority 40;
+    use two_agreements;
+    use flagged_login;
+    use weak_signal;
+    use rescored_after_join;
+}

@@ -3,11 +3,7 @@ package org.synergyst.minutiae.rule;
 /**
  * An authoritative rule entry.
  *
- * <p>The {@code contentHash} is a stable digest over the identifier and
- * description, used for cheap equality and staleness detection against the
- * persisted rule cache. Two {@code Rule} values with identical identifier and
- * description always yield the same hash; the digest is deterministic across
- * runs and platforms and is not derived from {@link String#hashCode()}.
+ * <p>The {@code contentHash} is a stable digest over the identifier and description, used for cheap equality and staleness detection against the persisted rule cache. Two {@code Rule} values with identical identifier and description always yield the same hash; the digest is deterministic across runs and platforms and is not derived from {@link String#hashCode()}.
  *
  * @param id          canonical rule identifier (e.g. {@code §3.2})
  * @param description authoritative human-readable description

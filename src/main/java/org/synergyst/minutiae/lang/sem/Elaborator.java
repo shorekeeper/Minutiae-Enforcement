@@ -20,41 +20,17 @@ import static org.synergyst.minutiae.lang.types.Type.*;
 /**
  * Elaborator of the definition language.
  *
- * <p>Declarations are processed in source order under a declaration-before-use
- * discipline: a name is visible from the point of its declaration onward, and
- * a forward reference is an unknown-name error. This discipline makes cyclic
- * definitions unrepresentable and removes any need for dependency resolution.
+ * <p>Declarations are processed in source order under a declaration-before-use discipline: a name is visible from the point of its declaration onward, and a forward reference is an unknown-name error. This discipline makes cyclic definitions unrepresentable and removes any need for dependency resolution.
  *
- * <p>Type checking is bidirectional. {@code infer} synthesises a type from an
- * expression; {@code check} pushes an expected type into forms that require
- * context (lambdas, anonymous record literals, empty lists, match and select
- * results, where bodies, the always-guard constant) and verifies assignability
- * elsewhere. No implicit coercion exists on any path.
+ * <p>Type checking is bidirectional. {@code infer} synthesises a type from an expression; {@code check} pushes an expected type into forms that require context (lambdas, anonymous record literals, empty lists, match and select results, where bodies, the always-guard constant) and verifies assignability elsewhere. No implicit coercion exists on any path.
  *
- * <p>Effect checking threads an allowance through every position. Constant
- * initializers, matrix cells, trigger expressions, template constraints,
- * specialisation arguments, transform bodies, and expansion arguments allow
- * {@link Effect#PURE}; guard bodies allow {@link Effect#QUERY}; verdict bodies
- * allow {@link Effect#PURE}. A lambda body is granted the effect of the
- * function type it is checked against, and a lambda passed to a collection
- * intrinsic is granted the allowance of its position.
+ * <p>Effect checking threads an allowance through every position. Constant initializers, matrix cells, trigger expressions, template constraints, specialisation arguments, transform bodies, and expansion arguments allow {@link Effect#PURE}; guard bodies allow {@link Effect#QUERY}; verdict bodies allow {@link Effect#PURE}. A lambda body is granted the effect of the function type it is checked against, and a lambda passed to a collection intrinsic is granted the allowance of its position.
  *
- * <p>Intrinsics are typed by dedicated rules at their application sites, since
- * several are polymorphic over a small type family. An intrinsic name is not a
- * value and cannot appear unapplied.
+ * <p>Intrinsics are typed by dedicated rules at their application sites, since several are polymorphic over a small type family. An intrinsic name is not a value and cannot appear unapplied.
  *
- * <p>Match analysis enforces totality. Over an integer subject an unguarded
- * wildcard arm is mandatory. Over a sum subject whose constructors are all
- * nullary, either every constructor is covered by an unguarded arm or an
- * unguarded wildcard is present. A guarded arm never contributes to coverage
- * and never terminates the arm list. Arms following an unguarded wildcard,
- * duplicate unguarded integer or constructor arms, and range patterns with an
- * inverted bound are rejected. Subjects of any other type are rejected.
+ * <p>Match analysis enforces totality. Over an integer subject an unguarded wildcard arm is mandatory. Over a sum subject whose constructors are all nullary, either every constructor is covered by an unguarded arm or an unguarded wildcard is present. A guarded arm never contributes to coverage and never terminates the arm list. Arms following an unguarded wildcard, duplicate unguarded integer or constructor arms, and range patterns with an inverted bound are rejected. Subjects of any other type are rejected.
  *
- * <p>A declaration that fails elaboration is reported and abandoned; its name
- * remains bound when the header elaborated, limiting cascade errors. Control
- * flow inside the elaborator uses a preallocated stackless sentinel; no
- * throwable escapes {@link #run}.
+ * <p>A declaration that fails elaboration is reported and abandoned; its name remains bound when the header elaborated, limiting cascade errors. Control flow inside the elaborator uses a preallocated stackless sentinel; no throwable escapes {@link #run}.
  */
 public final class Elaborator {
 
@@ -99,8 +75,7 @@ public final class Elaborator {
     /**
      * Elaborates one compilation unit.
      *
-     * @param decls       parsed declarations, in source order, with imports
-     *                    already resolved
+     * @param decls       parsed declarations, in source order, with imports already resolved
      * @param diagnostics the sink receiving semantic diagnostics
      * @return the elaboration result over the accepted declarations
      */
@@ -287,8 +262,7 @@ public final class Elaborator {
                 }
             }
         }
-        // The specialisation body sees every primary parameter by name; the
-        // instantiation binds actual values to all of them, matched or not.
+        // The specialisation body sees every primary parameter by name; the instantiation binds actual values to all of them, matched or not.
         final Scope scope = new Scope(null);
         for (final Symbol.TemplateSym.Param p : primary.params()) {
             scope.locals.put(p.name(), new Symbol.Local(p.name(), p.type()));
@@ -382,8 +356,7 @@ public final class Elaborator {
                 if (symbols.get(n.name()) instanceof Symbol.SchemaSym s) {
                     yield s.type();
                 }
-                // Sum types addressed by their value-namespace root are
-                // admissible as declared types of constants and parameters.
+                // Sum types addressed by their value-namespace root are admissible as declared types of constants and parameters.
                 final Sum sum = Builtins.sumByRoot(n.name());
                 if (sum != null) {
                     yield sum;
@@ -395,9 +368,7 @@ public final class Elaborator {
     }
 
     /**
-     * Reports whether a type may parameterise a template. Admissible types
-     * are the sums that describe sanction terms, the primitive kinds admitted by
-     * {@link Builtins#TEMPLATE_PRIM_PARAMS}, and single-level lists of these.
+     * Reports whether a type may parameterise a template. Admissible types are the sums that describe sanction terms, the primitive kinds admitted by {@link Builtins#TEMPLATE_PRIM_PARAMS}, and single-level lists of these.
      */
     private static boolean admissibleTemplateParam(final Type t) {
         if (t instanceof ListT l) {
@@ -429,8 +400,7 @@ public final class Elaborator {
     // ------------------------------------------------------------------
 
     /**
-     * Checks an expression against an expected type under a scope and effect
-     * allowance, recording the elaborated type.
+     * Checks an expression against an expected type under a scope and effect allowance, recording the elaborated type.
      */
     private void check(final Expr e, final Type expected, final Scope sc, final Effect allowed) {
         switch (e) {
@@ -485,8 +455,7 @@ public final class Elaborator {
     }
 
     /**
-     * Infers a lambda's result type from its body under given parameter types,
-     * for positions where the result is not determined by context.
+     * Infers a lambda's result type from its body under given parameter types, for positions where the result is not determined by context.
      */
     private Func inferLambda(final Expr.Lambda lam, final List<Type> params, final Scope outer,
                              final Effect allowed) {
@@ -517,8 +486,7 @@ public final class Elaborator {
     }
 
     /**
-     * Infers a type for an expression under a scope and effect allowance,
-     * recording the elaborated type.
+     * Infers a type for an expression under a scope and effect allowance, recording the elaborated type.
      */
     private Type infer(final Expr e, final Scope sc, final Effect allowed) {
         final Type t = inferInner(e, sc, allowed);
@@ -641,8 +609,7 @@ public final class Elaborator {
             }
             case Func outer when outer.params().size() == 1
                     && outer.effect() == Effect.PURE -> {
-                // Composition: the member names a pure single-parameter
-                // function whose result feeds the receiver's parameter.
+                // Composition: the member names a pure single-parameter function whose result feeds the receiver's parameter.
                 final Symbol sym = symbols.get(m.name());
                 final Func inner = switch (sym) {
                     case Symbol.TransformSym t -> t.type();
@@ -673,8 +640,7 @@ public final class Elaborator {
     }
 
     private Type inferCall(final Expr.Call c, final Scope sc, final Effect allowed) {
-        // Intrinsic application: the name is neither locally nor globally
-        // bound, and denotes an intrinsic.
+        // Intrinsic application: the name is neither locally nor globally bound, and denotes an intrinsic.
         if (c.callee() instanceof Expr.NameRef n
                 && sc.find(n.name()) == null && !symbols.containsKey(n.name())) {
             final Intrinsic intrinsic = Intrinsic.byName(n.name());
@@ -1059,10 +1025,7 @@ public final class Elaborator {
     // ------------------------------------------------------------------
 
     /**
-     * Elaborates the bindings of a where expression into a child scope. Each
-     * binding is inferred under the scope holding its predecessors, so a
-     * binding may reference those before it and shadow names of enclosing
-     * scopes; two bindings of one block may not share a name.
+     * Elaborates the bindings of a where expression into a child scope. Each binding is inferred under the scope holding its predecessors, so a binding may reference those before it and shadow names of enclosing scopes; two bindings of one block may not share a name.
      */
     private Scope bindScope(final Expr.Where w, final Scope outer, final Effect allowed) {
         final Scope inner = new Scope(outer);
@@ -1247,6 +1210,15 @@ public final class Elaborator {
             case MATCHES -> {
                 check(b.left(), TEXT, sc, allowed);
                 check(b.right(), TEXT, sc, allowed);
+                // A literal pattern is compiled once here: a malformed pattern becomes a load error, and neither interpreter compiles it per evaluation.
+                if (b.right() instanceof Expr.TextLit lit) {
+                    try {
+                        tables.patternOf.put(b, java.util.regex.Pattern.compile(lit.value()));
+                    } catch (final java.util.regex.PatternSyntaxException ex) {
+                        error("E043", lit.pos(), "invalid text pattern: " + ex.getDescription());
+                        throw Abort.INSTANCE;
+                    }
+                }
                 yield BOOL;
             }
             case EQ, NE -> {

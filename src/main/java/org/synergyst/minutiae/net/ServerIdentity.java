@@ -11,13 +11,7 @@ import java.security.SecureRandom;
 /**
  * Stable identity of one server instance.
  *
- * <p>The identifier attributes sanctions, addresses directives, and keys the
- * per-instance directive cursor. Resolution order: an operator-configured
- * identifier wins; otherwise a previously generated identifier is read from
- * the {@code server-id} file in the data folder; otherwise a fresh
- * identifier is generated and persisted. Persistence guarantees the
- * identifier survives restarts, which the cursor semantics require - a
- * renamed instance would replay or skip directives.
+ * <p>The identifier attributes sanctions, addresses directives, and keys the per-instance directive cursor. Resolution order: an operator-configured identifier wins; otherwise a previously generated identifier is read from the {@code server-id} file in the data folder; otherwise a fresh identifier is generated and persisted. Persistence guarantees the identifier survives restarts, which the cursor semantics require - a renamed instance would replay or skip directives.
  *
  * @param id the resolved identifier, never blank
  */
@@ -56,9 +50,7 @@ public record ServerIdentity(String id) {
             Files.writeString(file.toPath(), generated, StandardCharsets.UTF_8);
             log.info("network", "generated server identifier '%s'", generated);
         } catch (final IOException e) {
-            // A non-persisted identifier still functions for this session; the
-            // consequence is a cursor reset on restart, which the at-least-once
-            // idempotent handlers absorb.
+            // A non-persisted identifier still functions for this session; the consequence is a cursor reset on restart, which the at-least-once idempotent handlers absorb.
             log.warn("network", "failed to persist '%s': %s; identifier is session-scoped",
                     FILE_NAME, e.getMessage());
         }

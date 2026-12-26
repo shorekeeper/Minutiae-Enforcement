@@ -109,8 +109,21 @@ final class EvaluatorTest {
     }
 
     @Test
-    void invalidRegexReportsV015() {
-        assertEquals(List.of("V015"), failing("const Bool v = \"a\" ~ \"(\";"));
+    void invalidLiteralPatternIsRejectedAtElaboration() {
+        assertEquals(List.of("E043"), failing("const Bool v = \"a\" ~ \"(\";"));
+    }
+
+    @Test
+    void invalidComputedPatternReportsV015() {
+        assertEquals(List.of("V015"), failing("const Text p = \"(\"; const Bool v = \"a\" ~ p;"));
+    }
+
+    @Test
+    void literalPatternMatchesThroughTheCompiledTable() {
+        assertTrue(((Value.BoolV) LangFixture.constant(
+                "const Bool v = \"abc123\" ~ \"[0-9]+\";", "v")).value());
+        assertFalse(((Value.BoolV) LangFixture.constant(
+                "const Bool v = \"abc\" ~ \"[0-9]+\";", "v")).value());
     }
 
     @Test

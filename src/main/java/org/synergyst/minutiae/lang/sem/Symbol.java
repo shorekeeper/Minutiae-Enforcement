@@ -12,10 +12,7 @@ import java.util.List;
 /**
  * A resolved program symbol.
  *
- * <p>All top-level declarations share one namespace; the elaborator rejects a
- * duplicate name across kinds. Local symbols (lambda parameters, template
- * parameters, and where-bindings) live in lexical scopes and never enter the
- * global table.
+ * <p>All top-level declarations share one namespace; the elaborator rejects a duplicate name across kinds. Local symbols (lambda parameters, template parameters, and where-bindings) live in lexical scopes and never enter the global table.
  */
 public sealed interface Symbol permits Symbol.ConstSym, Symbol.SchemaSym,
         Symbol.MatrixSym, Symbol.TransformSym, Symbol.TemplateSym,
@@ -39,8 +36,7 @@ public sealed interface Symbol permits Symbol.ConstSym, Symbol.SchemaSym,
     }
 
     /**
-     * A template with its parameters, constraints, primary body, and the
-     * ordered list of specialisations attached during elaboration.
+     * A template with its parameters, constraints, primary body, and the ordered list of specialisations attached during elaboration.
      */
     final class TemplateSym implements Symbol {
 

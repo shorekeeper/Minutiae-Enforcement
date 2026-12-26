@@ -5,14 +5,9 @@ import java.util.List;
 /**
  * Immutable structure-of-arrays rule store with an open-addressing index.
  *
- * <p>Rule fields are held in three parallel arrays sized exactly to the entry
- * count, maximising cache locality during bulk traversal (such as cache
- * synchronisation). Point lookups resolve through a separate power-of-two
- * open-addressing table using linear probing, storing entry indices as
- * primitive ints to avoid boxing and per-entry node allocation.
+ * <p>Rule fields are held in three parallel arrays sized exactly to the entry count, maximising cache locality during bulk traversal (such as cache synchronisation). Point lookups resolve through a separate power-of-two open-addressing table using linear probing, storing entry indices as primitive ints to avoid boxing and per-entry node allocation.
  *
- * <p>The structure is built once and never mutated; all published state is
- * final, making instances safe for concurrent reads without synchronisation.
+ * <p>The structure is built once and never mutated; all published state is final, making instances safe for concurrent reads without synchronisation.
  */
 public final class RuleTable {
 
@@ -41,10 +36,7 @@ public final class RuleTable {
     }
 
     /**
-     * Builds a table from a list of rules. The list is expected to be free of
-     * duplicate identifiers; if a duplicate is present, the later entry
-     * silently supersedes the earlier one in the lookup index while both
-     * remain in the backing arrays.
+     * Builds a table from a list of rules. The list is expected to be free of duplicate identifiers; if a duplicate is present, the later entry silently supersedes the earlier one in the lookup index while both remain in the backing arrays.
      *
      * @param rules the source rules
      * @return an immutable table over the supplied rules
@@ -135,8 +127,7 @@ public final class RuleTable {
     }
 
     /**
-     * Returns the backing identifier array. The returned reference is the live
-     * internal array and must be treated as read-only.
+     * Returns the backing identifier array. The returned reference is the live internal array and must be treated as read-only.
      */
     public String[] ids() {
         return ids;

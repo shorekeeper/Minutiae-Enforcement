@@ -13,9 +13,7 @@ import java.util.Map;
 /**
  * Translates player-join events into dispatch facts.
  *
- * <p>The handler runs at monitor priority. The connecting address, when
- * available, is exposed as the {@code ip} fact; an unavailable address yields
- * no fact, which the adapter degrades to empty text.
+ * <p>The handler runs at monitor priority. The connecting address, when available, is exposed as the {@code ip} fact; an unavailable address yields no fact, which the adapter degrades to empty text.
  */
 public final class LoginEventListener implements Listener {
 

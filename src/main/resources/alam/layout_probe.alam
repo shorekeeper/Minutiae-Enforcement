@@ -1,0 +1,23 @@
+// Issues under the 'toxic' layout: the layout supplies the rule, the reason, the duration, and its own annotations. Probe: /alam simulate chat <player> toxic-probe
+
+rule<Chat> toxic_probe {
+    condition {
+        trigger = Trigger::Atomic;
+        guard = (e) -> e.message == "toxic-probe";
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "toxic",
+        .cite        = {},
+        .measure     = Measure::MUTE,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::None,
+        .annotations = {},
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+automaton layout_probe {
+    use toxic_probe;
+}

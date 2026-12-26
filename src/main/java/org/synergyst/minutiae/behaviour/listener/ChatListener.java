@@ -14,16 +14,9 @@ import org.synergyst.minutiae.message.MessageService;
 /**
  * Enforces the chat consequences of the mute and shadow constraints.
  *
- * <p>A muted player's message is cancelled and the player is informed. A
- * shadowed player's message is not cancelled; instead its viewer set is reduced
- * to the sender alone, so the sender observes their own message while no other
- * recipient does. This preserves the shadow illusion, whereas an informative
- * mute notice would reveal the sanction.
+ * <p>A muted player's message is cancelled and the player is informed. A shadowed player's message is not cancelled; instead its viewer set is reduced to the sender alone, so the sender observes their own message while no other recipient does. This preserves the shadow illusion, whereas an informative mute notice would reveal the sanction.
  *
- * <p>The handler runs on the asynchronous chat thread. It reads in-memory
- * behavioural state only and issues no blocking call, so it imposes negligible
- * latency on chat dispatch. The emptiness guard short-circuits entirely when no
- * behavioural state exists server-wide.
+ * <p>The handler runs on the asynchronous chat thread. It reads in-memory behavioural state only and issues no blocking call, so it imposes negligible latency on chat dispatch. The emptiness guard short-circuits entirely when no behavioural state exists server-wide.
  */
 public final class ChatListener implements Listener {
 

@@ -1,0 +1,46 @@
+// Two automata observe the chat line "claim". The exclusive rule of the higher priority fires and suppresses the other.
+
+rule<Chat> first_claim exclusive {
+    condition {
+        trigger = Trigger::Atomic;
+        guard = (e) -> e.message == "claim";
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.2.1 },
+        .measure     = Measure::WARN,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::None,
+        .annotations = { Annotation::Reason("claimed by priority 10") },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+rule<Chat> second_claim {
+    condition {
+        trigger = Trigger::Atomic;
+        guard = (e) -> e.message == "claim";
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.2.1 },
+        .measure     = Measure::WARN,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::None,
+        .annotations = { Annotation::Reason("claimed by priority 0") },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+automaton claim_high {
+    priority 10;
+    use first_claim;
+}
+
+automaton claim_low {
+    use second_claim;
+}

@@ -5,13 +5,7 @@ import java.util.List;
 /**
  * The outcome of scoring a candidate pair under the evidence model.
  *
- * <p>{@code totalBits} is the posterior log-odds in bits,
- * {@code S = priorBits + field-agreement bits + behavioural bits}. The
- * posterior probability is {@code probability = 1 / (1 + 2^(-S))}. The
- * contributions enumerate, in input order, the per-signal evidential weights
- * that compose the field-agreement portion; {@code correlation} carries the
- * behavioural adjustment and its raw observations, {@link CorrelationScore#NEUTRAL}
- * when no correlation was computed.
+ * <p>{@code totalBits} is the posterior log-odds in bits, {@code S = priorBits + field-agreement bits + behavioural bits}. The posterior probability is {@code probability = 1 / (1 + 2^(-S))}. The contributions enumerate, in input order, the per-signal evidential weights that compose the field-agreement portion; {@code correlation} carries the behavioural adjustment and its raw observations, {@link CorrelationScore#NEUTRAL} when no correlation was computed.
  *
  * @param probability   posterior probability of shared identity in {@code [0,1]}
  * @param totalBits     posterior log-odds in bits
@@ -32,9 +26,7 @@ public record MatchEvidence(double probability,
     }
 
     /**
-     * Returns this evidence adjusted by a behavioural correlation score: the
-     * bounded log-odds adjustment is added to the total and the posterior is
-     * recomputed. The field-agreement decomposition is retained unchanged.
+     * Returns this evidence adjusted by a behavioural correlation score: the bounded log-odds adjustment is added to the total and the posterior is recomputed. The field-agreement decomposition is retained unchanged.
      *
      * @param score the correlation score
      * @return the adjusted evidence

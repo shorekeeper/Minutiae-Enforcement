@@ -12,8 +12,7 @@ import java.util.Map;
 /**
  * Translates block-break events into dispatch facts.
  *
- * <p>The handler runs at monitor priority and never cancels the event. The
- * broken block's material name is exposed as the {@code block} fact.
+ * <p>The handler runs at monitor priority and never cancels the event. The broken block's material name is exposed as the {@code block} fact.
  */
 public final class BreakEventListener implements Listener {
 

@@ -9,16 +9,9 @@ import java.util.Map;
 /**
  * Precomputed relationship matrix over the annotation catalogue.
  *
- * <p>Relationships are stored as ordinal-indexed {@code long} bitmasks, one word
- * per annotation. The {@code closure} row of an annotation is its transitive
- * implication set including itself, computed once at construction so that
- * expanding an arbitrary annotation set to its implied superset is a single
- * linear pass with no fixpoint iteration at query time. The {@code conflicts}
- * matrix is symmetric and self-exclusive. The {@code requires} matrix holds
- * direct requirements, evaluated against an already-expanded set.
+ * <p>Relationships are stored as ordinal-indexed {@code long} bitmasks, one word per annotation. The {@code closure} row of an annotation is its transitive implication set including itself, computed once at construction so that expanding an arbitrary annotation set to its implied superset is a single linear pass with no fixpoint iteration at query time. The {@code conflicts} matrix is symmetric and self-exclusive. The {@code requires} matrix holds direct requirements, evaluated against an already-expanded set.
  *
- * <p>All query methods operate on and return a {@code long} membership mask,
- * where bit {@code k} denotes the annotation with ordinal {@code k}.
+ * <p>All query methods operate on and return a {@code long} membership mask, where bit {@code k} denotes the annotation with ordinal {@code k}.
  */
 public final class AnnotationMatrix {
 
@@ -43,9 +36,7 @@ public final class AnnotationMatrix {
     /**
      * Builds a matrix from the catalogue and the optional configuration section.
      *
-     * <p>Unknown annotation names are reported and skipped. Implication chains
-     * that produce an internal conflict are reported; the offending edges remain
-     * in place, deferring rejection to set-level validation.
+     * <p>Unknown annotation names are reported and skipped. Implication chains that produce an internal conflict are reported; the offending edges remain in place, deferring rejection to set-level validation.
      *
      * @param catalog the annotation catalogue
      * @param section the {@code annotations} configuration section, or null

@@ -3,10 +3,7 @@ package org.synergyst.minutiae.storage;
 /**
  * Persistence projection of one automaton firing.
  *
- * <p>A firing is recorded once its outcome is known, so the row carries the
- * terminal disposition rather than an intermediate gating decision. Non-firing
- * gate outcomes are not persisted: they occur at event frequency and carry no
- * forensic value.
+ * <p>A firing is recorded once its outcome is known, so the row carries the terminal disposition rather than an intermediate gating decision. Non-firing gate outcomes are not persisted: they occur at event frequency and carry no forensic value.
  *
  * @param automaton owning automaton name
  * @param rule      rule name

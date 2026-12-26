@@ -20,15 +20,9 @@ import java.util.Map;
  *   value       = quoted | bare ;
  * </pre>
  *
- * <p>Comma and equals characters inside a double-quoted value are literal. An
- * item is classified as named only when the text preceding its first top-level
- * {@code =} forms a valid identifier ({@code [A-Za-z_][A-Za-z0-9_-]*}); this
- * prevents values containing {@code =} (such as query strings) from being
- * misread as named parameters. Surrounding double quotes are stripped and the
- * escape sequences {@code \"} and {@code \\} are unescaped.
+ * <p>Comma and equals characters inside a double-quoted value are literal. An item is classified as named only when the text preceding its first top-level {@code =} forms a valid identifier ({@code [A-Za-z_][A-Za-z0-9_-]*}); this prevents values containing {@code =} (such as query strings) from being misread as named parameters. Surrounding double quotes are stripped and the escape sequences {@code \"} and {@code \\} are unescaped.
  *
- * <p>The parser is stateless and allocation-conscious; it performs a single
- * left-to-right scan with no backtracking and no regular expressions.
+ * <p>The parser is stateless and allocation-conscious; it performs a single left-to-right scan with no backtracking and no regular expressions.
  */
 public final class AnnotationTokenParser {
 

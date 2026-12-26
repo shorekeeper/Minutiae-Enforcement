@@ -1,0 +1,23 @@
+// Answers the chat line "ping" with a warning at most once per 30 seconds per player.
+
+rule<Chat> ping_reply {
+    condition {
+        trigger = Trigger::Cooled { .every = 30s };
+        guard = (e) -> e.message == "ping";
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.2.1 },
+        .measure     = Measure::WARN,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::None,
+        .annotations = { Annotation::Reason("cooled probe") },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+automaton cooled_watch {
+    use ping_reply;
+}

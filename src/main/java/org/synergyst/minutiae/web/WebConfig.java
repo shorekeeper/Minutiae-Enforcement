@@ -14,11 +14,7 @@ import java.util.Set;
 /**
  * Immutable web-panel configuration.
  *
- * <p>The panel is disabled by default and bound to the loopback interface, a
- * fail-safe posture appropriate to a moderation control surface. Access is gated
- * by opaque tokens, each mapped to a named operator and a role: {@code read}
- * permits navigation, {@code write} additionally permits actions. A request
- * presents its token in a session cookie.
+ * <p>The panel is disabled by default and bound to the loopback interface, a fail-safe posture appropriate to a moderation control surface. Access is gated by opaque tokens, each mapped to a named operator and a role: {@code read} permits navigation, {@code write} additionally permits actions. A request presents its token in a session cookie.
  *
  * @param enabled        whether the panel is served
  * @param bind           bind address
@@ -63,9 +59,7 @@ public record WebConfig(boolean enabled,
             if (token == null || role == null) {
                 continue;
             }
-            // An unnamed token degrades to its role as the attribution name,
-            // which is auditable but not attributable to a person; operators are
-            // expected to name every token.
+            // An unnamed token degrades to its role as the attribution name, which is auditable but not attributable to a person; operators are expected to name every token.
             final Object name = m.get("name");
             final String actor = name != null ? String.valueOf(name)
                     : "web:" + String.valueOf(role);
@@ -91,10 +85,7 @@ public record WebConfig(boolean enabled,
     /**
      * Resolves the identity behind a token.
      *
-     * <p>The comparison is performed against every configured token with a
-     * length-independent, non-short-circuiting equality test, and scans all
-     * entries irrespective of an early match, so that neither the comparison time
-     * nor the loop duration reveals which token, if any, matched.
+     * <p>The comparison is performed against every configured token with a length-independent, non-short-circuiting equality test, and scans all entries irrespective of an early match, so that neither the comparison time nor the loop duration reveals which token, if any, matched.
      *
      * @param token the token, or null
      * @return the identity, or null when the token is unknown

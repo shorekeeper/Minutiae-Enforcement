@@ -1,13 +1,9 @@
 /*
- * Minutiae panel — vanilla client.
+ * Minutiae panel, vanilla client.
  *
- * The left pane lazily expands the Hive as a registry tree; the right pane lists
- * the selected key's values in a Name/Type/Data table. Provenance is followed by
- * descending the tree — subject, measure, enforcer, sanction — rather than by
- * lateral links. A CSV value opens in a modal. A history stack backs
- * Back/Forward/Up, and the tree supports arrow-key navigation. Write actions
- * post to the action API and refresh; the management control issues a sanction
- * through the same resolver and executor as a manual command.
+ * The left pane lazily expands the Hive as a registry tree; the right pane lists the selected key's values in a Name/Type/Data table. Provenance is followed by descending the tree (subject, measure, enforcer, sanction) rather than by lateral links. A CSV value opens in a modal. A history stack backs Back/Forward/Up, and the tree supports arrow-key navigation.
+ *
+ * Every caption comes from the server: node labels and value captions arrive with each key, and the strings of the interface itself are fetched once from /api/strings. Path segments, value names, and error identifiers are technical and are shown or matched as they are. A failed request is reported by its error identifier, followed by the diagnostic detail when the server supplies one.
  */
 'use strict';
 
@@ -15,12 +11,32 @@ const state = {
     role: null, sel: '/', expanded: new Set(['/']),
     cache: new Map(), hist: [], hix: -1, flat: []
 };
+let strings = {};
 const $ = (id) => document.getElementById(id);
+
+// Looks up an interface string and substitutes its {name} placeholders. A string the server did not supply is shown as its identifier, so a missing entry is visible rather than blank.
+function t(id, vars) {
+    let s = Object.prototype.hasOwnProperty.call(strings, id) ? strings[id] : id;
+    if (vars) {
+        for (const k of Object.keys(vars)) s = s.split('{' + k + '}').join(String(vars[k]));
+    }
+    return s;
+}
+
+// Renders a failed response: the machine identifier, then the validator diagnostic when there is one.
+async function failure(r) {
+    try {
+        const e = await r.json();
+        return (e.error || String(r.status)) + (e.detail ? ': ' + e.detail : '');
+    } catch (x) {
+        return String(r.status);
+    }
+}
 
 async function api(url) {
     const r = await fetch(url, { credentials: 'same-origin' });
     if (r.status === 401) { showLogin(); throw new Error('unauthenticated'); }
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
+    if (!r.ok) throw new Error(await failure(r));
     return r.json();
 }
 async function post(url, body) {
@@ -29,11 +45,32 @@ async function post(url, body) {
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     });
 }
+// Posts an action and reports a refusal to the operator. Resolves to whether the action was accepted.
+async function act(body) {
+    const r = await post('/api/action', body);
+    if (!r.ok) { alert(await failure(r)); return false; }
+    return true;
+}
 function showLogin() { $('app').classList.add('hidden'); $('login').classList.remove('hidden'); }
 function showApp() { $('login').classList.add('hidden'); $('app').classList.remove('hidden'); }
 function escapeHtml(s) {
     return String(s).replace(/[&<>"]/g, c =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function applyStrings() {
+    for (const [id, key] of [['back', 'nav.back'], ['fwd', 'nav.forward'], ['up', 'nav.up'], ['reload', 'nav.refresh']]) {
+        $(id).textContent = t(key); $(id).title = t(key);
+    }
+    $('search').placeholder = t('search');
+    $('manage').textContent = t('issue.label'); $('manage').title = t('issue.hint');
+    $('token').placeholder = t('login.token');
+    document.querySelector('#loginForm button').textContent = t('login.enter');
+    const heads = document.querySelectorAll('#values thead th');
+    heads[0].textContent = t('column.name');
+    heads[1].textContent = t('column.type');
+    heads[2].textContent = t('column.data');
+    $('modalClose').textContent = t('close');
 }
 
 async function loadKey(path) {
@@ -79,7 +116,7 @@ function updateToolbar() {
 async function renderTree() {
     state.flat = [];
     $('tree').innerHTML = '';
-    await appendNode($('tree'), '/', 'Computer', 0);
+    await appendNode($('tree'), '/', t('root'), 0);
 }
 async function appendNode(container, path, label, depth) {
     const key = await loadKey(path);
@@ -119,30 +156,30 @@ async function renderDetail(path) {
     const tbody = $('values').querySelector('tbody');
     tbody.innerHTML = '';
     if (!key) {
-        tbody.innerHTML = '<tr><td colspan="3" style="color:#8a8a8a">(not present)</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="3" style="color:#8a8a8a">' + escapeHtml(t('absent')) + '</td></tr>';
         $('actions').innerHTML = ''; setStatus(path, 0, 0); return;
     }
     for (const v of key.values) {
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td class="k">${escapeHtml(v.name)}</td>` +
+        tr.innerHTML = `<td class="k">${escapeHtml(v.label || v.name)}</td>` +
             `<td class="t">${v.type.toLowerCase()}</td>`;
         const data = document.createElement('td');
         data.className = 'v';
         if (v.type === 'CSV') {
             const btn = document.createElement('button');
             btn.textContent = v.display;
-            btn.onclick = () => openCsv(v.name, v.raw);
+            btn.onclick = () => openCsv(v.label || v.name, v.raw);
             data.appendChild(btn);
         } else if (v.type === 'LINK' && v.link) {
             const a = document.createElement('span');
             a.className = 'link'; a.textContent = v.display; a.onclick = () => go(v.link);
             data.appendChild(a);
         } else if (v.type === 'SCORE') {
-                    const span = document.createElement('span');
-                    const n = parseFloat(v.raw);
-                    span.textContent = v.display;
-                    span.style.color = isNaN(n) ? 'var(--fg)' : (n >= 0.7 ? '#f48771' : '#d7ba7d');
-                    data.appendChild(span);
+            const span = document.createElement('span');
+            const n = parseFloat(v.raw);
+            span.textContent = v.display;
+            span.style.color = isNaN(n) ? 'var(--fg)' : (n >= 0.7 ? '#f48771' : '#d7ba7d');
+            data.appendChild(span);
         } else {
             data.textContent = v.display;
         }
@@ -154,7 +191,7 @@ async function renderDetail(path) {
 }
 function renderCrumb(path) {
     const bc = $('crumb'); bc.innerHTML = '';
-    const root = document.createElement('a'); root.textContent = 'Computer';
+    const root = document.createElement('a'); root.textContent = t('root');
     root.onclick = () => go('/'); bc.appendChild(root);
     let acc = '';
     for (const seg of path.split('/').filter(Boolean)) {
@@ -167,52 +204,42 @@ function renderCrumb(path) {
 }
 function setStatus(path, values, subkeys) {
     $('statPath').textContent = path;
-    $('statCount').textContent = values + ' values, ' + subkeys + ' subkeys';
+    $('statCount').textContent = t('summary', { values, subkeys });
+}
+function actionButton(label, cls, body) {
+    const b = document.createElement('button');
+    b.className = cls; b.textContent = label;
+    b.onclick = async () => {
+        const reason = prompt(t('action.reason'), ''); if (reason === null) return;
+        if (await act(Object.assign({ reason }, body))) await refresh();
+    };
+    return b;
 }
 function renderActions(path, key) {
     const box = $('actions'); box.innerHTML = '';
     if (state.role !== 'write') return;
     const p = path.split('/').filter(Boolean);
+    const id = p[p.length - 1];
 
-    // A sanction node under the cases tree, whether reached via Sanctions,
-    // Lifts, Joinders, or Weaves, whose last segment is a numeric id.
+    // Nodes are recognised by technical value names and raw codes, which do not change with the language of the captions. A sanction node under the cases tree, whether reached via Sanctions, Lifts, Joinders, or Weaves, ends in a numeric id.
     const isSanction = p[0] === 'HKEY_CASES'
         && key.values.some(v => v.name === 'Measure')
-        && /^\d+$/.test(p[p.length - 1]);
+        && /^\d+$/.test(id);
     if (isSanction) {
-        const id = p[p.length - 1];
-        const lifted = key.values.some(v => v.name === 'LiftedAt');
-        if (!lifted) {
-            const b = document.createElement('button');
-            b.className = 'danger'; b.textContent = 'Lift #' + id;
-            b.onclick = async () => {
-                const reason = prompt('Lift reason:', ''); if (reason === null) return;
-                await post('/api/action', { type: 'lift', id, reason });
-                state.cache.delete(path); await refresh();
-            };
-            box.appendChild(b);
+        if (!key.values.some(v => v.name === 'LiftedAt')) {
+            box.appendChild(actionButton(t('action.lift', { id }), 'danger', { type: 'lift', id }));
         } else {
             const s = document.createElement('span');
-            s.style.color = '#8a8a8a'; s.textContent = 'already lifted'; box.appendChild(s);
+            s.style.color = '#8a8a8a'; s.textContent = t('action.lifted'); box.appendChild(s);
         }
     }
 
     // A pending appeal under either appeals branch.
     const isAppeal = p[0] === 'HKEY_APPEALS'
-        && key.values.some(v => v.name === 'Status' && v.display === 'PENDING');
+        && key.values.some(v => v.name === 'Status' && v.raw === 'PENDING');
     if (isAppeal) {
-        const id = p[p.length - 1];
-        for (const [label, type, cls] of
-             [['Accept', 'appeal-accept', ''], ['Deny', 'appeal-deny', 'danger']]) {
-            const b = document.createElement('button');
-            b.className = cls; b.textContent = label + ' #' + id;
-            b.onclick = async () => {
-                const reason = prompt(label + ' reason:', ''); if (reason === null) return;
-                await post('/api/action', { type, id, reason });
-                state.cache.delete(path); await refresh();
-            };
-            box.appendChild(b);
-        }
+        box.appendChild(actionButton(t('action.accept', { id }), '', { type: 'appeal-accept', id }));
+        box.appendChild(actionButton(t('action.deny', { id }), 'danger', { type: 'appeal-deny', id }));
     }
 }
 
@@ -220,15 +247,16 @@ function renderActions(path, key) {
 function openCsv(title, csv) {
     $('modalTitle').textContent = title;
     const rows = parseCsv(csv);
-    const t = $('modalTable'); t.innerHTML = '';
-    if (rows.length === 0) {
-        t.innerHTML = '<tr><td>(empty)</td></tr>';
+    const tbl = $('modalTable'); tbl.innerHTML = '';
+    // The first row is the header; a transcript without lines has nothing below it.
+    if (rows.length <= 1) {
+        tbl.innerHTML = '<tr><td>' + escapeHtml(t('empty')) + '</td></tr>';
     } else {
         const head = document.createElement('tr');
         for (const h of rows[0]) {
             const th = document.createElement('th'); th.textContent = h; head.appendChild(th);
         }
-        t.appendChild(head);
+        tbl.appendChild(head);
         for (let r = 1; r < rows.length; r++) {
             const tr = document.createElement('tr');
             rows[r].forEach((cell, ci) => {
@@ -236,7 +264,7 @@ function openCsv(title, csv) {
                 if (ci === rows[0].length - 1) td.className = 'msg';
                 td.textContent = cell; tr.appendChild(td);
             });
-            t.appendChild(tr);
+            tbl.appendChild(tr);
         }
     }
     $('modal').classList.remove('hidden');
@@ -283,27 +311,27 @@ document.addEventListener('keydown', (e) => {
 });
 
 // wiring
+function enter(identity) {
+    state.role = identity.role; $('role').textContent = identity.role;
+    if (identity.role === 'write') $('manage').classList.remove('hidden');
+    showApp();
+    return go('/');
+}
 $('loginForm').onsubmit = async (e) => {
     e.preventDefault();
     const r = await post('/api/login', { token: $('token').value });
-    if (!r.ok) { $('loginError').textContent = 'invalid token'; return; }
-    const data = await r.json();
-    state.role = data.role; $('role').textContent = data.role;
-    if (data.role === 'write') $('manage').classList.remove('hidden');
-    showApp(); await go('/');
+    if (!r.ok) { $('loginError').textContent = await failure(r); return; }
+    $('loginError').textContent = '';
+    await enter(await r.json());
 };
 $('back').onclick = back; $('fwd').onclick = forward;
 $('up').onclick = up; $('reload').onclick = refresh;
 $('address').onkeydown = (e) => { if (e.key === 'Enter') go($('address').value.trim() || '/'); };
 
 $('manage').onclick = async () => {
-    const spec = prompt(
-        'Enforce spec:\n  Player ::toxic\n  Player @measure(MUTE) duration=1h @transcript',
-        '');
+    const spec = prompt(t('issue.prompt'), '');
     if (!spec) return;
-    const r = await post('/api/action', { type: 'enforce', spec });
-    if (!r.ok) { const e = await r.json(); alert('Error: ' + (e.error || r.statusText)); return; }
-    await refresh();
+    if (await act({ type: 'enforce', spec })) await refresh();
 };
 
 let searchTimer;
@@ -316,7 +344,7 @@ $('search').oninput = () => {
         box.innerHTML = '';
         for (const r of results) {
             const d = document.createElement('div');
-            d.textContent = r.label + '  (' + r.kind + ')';
+            d.textContent = r.label + '  (' + t('kind.' + r.kind) + ')';
             d.onclick = () => { box.classList.add('hidden'); $('search').value = ''; go(r.path); };
             box.appendChild(d);
         }
@@ -330,6 +358,12 @@ document.addEventListener('click', (e) => {
 });
 
 (async () => {
-    try { await api('/api/key?path=/'); state.role = 'read'; showApp(); await go('/'); }
+    // The strings are fetched before anything is shown; without them the interface falls back to string identifiers and stays usable.
+    try {
+        const r = await fetch('/api/strings', { credentials: 'same-origin' });
+        if (r.ok) strings = await r.json();
+    } catch (e) { strings = {}; }
+    applyStrings();
+    try { await enter(await api('/api/session')); }
     catch (e) { showLogin(); }
 })();

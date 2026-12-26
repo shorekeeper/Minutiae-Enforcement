@@ -7,18 +7,11 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Shared evaluation of intrinsic functions for the compile-time evaluator and
- * the runtime interpreter.
+ * Shared evaluation of intrinsic functions for the compile-time evaluator and the runtime interpreter.
  *
- * <p>Both evaluators establish operand types through elaboration, so this class
- * casts without defence and reports only the dynamic faults that types cannot
- * exclude: division-class faults, substring bounds, non-finite reals, and
- * integer overflow. A fault is raised as {@link Fault}, carrying the diagnostic
- * code the caller attributes to its own position.
+ * <p>Both evaluators establish operand types through elaboration, so this class casts without defence and reports only the dynamic faults that types cannot exclude: division-class faults, substring bounds, non-finite reals, and integer overflow. A fault is raised as {@link Fault}, carrying the diagnostic code the caller attributes to its own position.
  *
- * <p>Higher-order intrinsics receive an {@link Applier} through which the
- * caller applies a closure value under its own depth bound and failure
- * discipline.
+ * <p>Higher-order intrinsics receive an {@link Applier} through which the caller applies a closure value under its own depth bound and failure discipline.
  */
 public final class Intrinsics {
 
@@ -51,8 +44,7 @@ public final class Intrinsics {
      * Evaluates an intrinsic.
      *
      * @param in      the intrinsic
-     * @param a       the evaluated arguments, of the arity and types established
-     *                by elaboration
+     * @param a       the evaluated arguments, of the arity and types established by elaboration
      * @param applier applies closure arguments
      * @return the result
      * @throws Fault on a dynamic fault
@@ -167,9 +159,7 @@ public final class Intrinsics {
     }
 
     /**
-     * Renders a scalar or sum value as text. Reals render in the shortest
-     * round-trip decimal form; durations in canonical compact form; sum values
-     * as their constructor name.
+     * Renders a scalar or sum value as text. Reals render in the shortest round-trip decimal form; durations in canonical compact form; sum values as their constructor name.
      */
     public static String render(final Value v) {
         return switch (v) {

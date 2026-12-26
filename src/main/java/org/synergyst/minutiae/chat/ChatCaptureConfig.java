@@ -7,18 +7,9 @@ import java.util.Locale;
 /**
  * Immutable configuration governing chat transcript capture.
  *
- * <p>The subsystem records a bounded, per-player ring of recent chat lines and
- * persists a snapshot of that ring when a sanction requests it. Every bound in
- * this record exists to cap memory and to neutralise abuse: {@code perPlayer}
- * bounds the ring depth, {@code maxMessageLength} truncates each stored line,
- * {@code maxTracked} bounds the number of players held in memory at once, and
- * {@code graceMillis} bounds how long a departed player's ring is retained.
+ * <p>The subsystem records a bounded, per-player ring of recent chat lines and persists a snapshot of that ring when a sanction requests it. Every bound in this record exists to cap memory and to neutralise abuse: {@code perPlayer} bounds the ring depth, {@code maxMessageLength} truncates each stored line, {@code maxTracked} bounds the number of players held in memory at once, and {@code graceMillis} bounds how long a departed player's ring is retained.
  *
- * <p>The capture mode selects when a snapshot is taken. In {@link Mode#ANNOTATION}
- * a snapshot is taken only for a sanction carrying the {@code transcript}
- * annotation. In {@link Mode#ALWAYS} a snapshot is taken for every sanction
- * whose measure blocks connection or applies a behavioural constraint, and for
- * any sanction carrying the annotation.
+ * <p>The capture mode selects when a snapshot is taken. In {@link Mode#ANNOTATION} a snapshot is taken only for a sanction carrying the {@code transcript} annotation. In {@link Mode#ALWAYS} a snapshot is taken for every sanction whose measure blocks connection or applies a behavioural constraint, and for any sanction carrying the annotation.
  *
  * @param enabled          master switch for capture and persistence
  * @param mode             snapshot-selection mode
@@ -44,8 +35,7 @@ public record ChatCaptureConfig(boolean enabled,
         ALWAYS;
 
         /**
-         * Parses a mode by name, case-insensitively, defaulting to
-         * {@link #ANNOTATION} on an unrecognised value.
+         * Parses a mode by name, case-insensitively, defaulting to {@link #ANNOTATION} on an unrecognised value.
          *
          * @param raw the mode name, or null
          * @return the parsed mode

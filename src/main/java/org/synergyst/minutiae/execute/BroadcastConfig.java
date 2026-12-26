@@ -9,10 +9,7 @@ import java.util.Set;
 /**
  * Immutable broadcast configuration.
  *
- * <p>Broadcasting is governed by a master switch and a set of measures eligible
- * for announcement. The measure set is held as an {@link EnumSet} for
- * constant-time membership tests on the enforcement path. Lift announcements are
- * governed separately by {@code announceLift}, gated only by the master switch.
+ * <p>Broadcasting is governed by a master switch and a set of measures eligible for announcement. The measure set is held as an {@link EnumSet} for constant-time membership tests on the enforcement path. Lift announcements are governed separately by {@code announceLift}, gated only by the master switch.
  *
  * @param enabled      master switch
  * @param measures     measures eligible for public announcement
@@ -21,9 +18,7 @@ import java.util.Set;
 public record BroadcastConfig(boolean enabled, Set<Measure> measures, boolean announceLift) {
 
     /**
-     * Materialises configuration from a section, defaulting to enabled with the
-     * connection-blocking and behavioural measures and with lift announcements
-     * on when the section is absent.
+     * Materialises configuration from a section, defaulting to enabled with the connection-blocking and behavioural measures and with lift announcements on when the section is absent.
      *
      * @param section the {@code broadcast} section, or null
      * @return an immutable configuration snapshot
@@ -41,8 +36,7 @@ public record BroadcastConfig(boolean enabled, Set<Measure> measures, boolean an
             try {
                 measures.add(Measure.parse(name));
             } catch (final IllegalArgumentException ignored) {
-                // Unknown measure names are skipped; validation belongs to the
-                // layout and command layers.
+                // Unknown measure names are skipped; validation belongs to the layout and command layers.
             }
         }
         return new BroadcastConfig(enabled, measures, announceLift);

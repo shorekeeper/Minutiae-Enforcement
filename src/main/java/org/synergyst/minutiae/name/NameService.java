@@ -20,23 +20,11 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Authoritative account-name resolver backed by an in-memory cache.
  *
- * <p>The service maintains a concurrent map from account UUID to display name.
- * On boot the map is warmed in a single query from the persisted username
- * history and sanction subject names, so a name known to storage is resolvable
- * without a per-lookup round trip. The map is thereafter updated on player join,
- * which observes the current name, and by the sanction executor, which observes
- * the target name at issue time; both observations are also persisted to the
- * username history for durability across restarts.
+ * <p>The service maintains a concurrent map from account UUID to display name. On boot the map is warmed in a single query from the persisted username history and sanction subject names, so a name known to storage is resolvable without a per-lookup round trip. The map is thereafter updated on player join, which observes the current name, and by the sanction executor, which observes the target name at issue time; both observations are also persisted to the username history for durability across restarts.
  *
- * <p>Resolution is a pure cache read. A miss returns the UUID string and, once
- * per outstanding UUID, schedules an asynchronous fill from storage so that a
- * subsequent read reflects the resolved name. The fill is non-blocking and
- * self-limiting through a pending-set guard, so a burst of misses on the same
- * UUID issues a single query. The service performs no blocking storage access on
- * any resolution path.
+ * <p>Resolution is a pure cache read. A miss returns the UUID string and, once per outstanding UUID, schedules an asynchronous fill from storage so that a subsequent read reflects the resolved name. The fill is non-blocking and self-limiting through a pending-set guard, so a burst of misses on the same UUID issues a single query. The service performs no blocking storage access on any resolution path.
  *
- * <p>The backing structures are concurrent; the service is safe for use from any
- * thread, including the web request pool and the asynchronous storage scheduler.
+ * <p>The backing structures are concurrent; the service is safe for use from any thread, including the web request pool and the asynchronous storage scheduler.
  */
 public final class NameService implements LifecycleComponent, Listener {
 
@@ -77,8 +65,7 @@ public final class NameService implements LifecycleComponent, Listener {
     }
 
     /**
-     * Records a name observation for an account, updating the cache and
-     * persisting the observation.
+     * Records a name observation for an account, updating the cache and persisting the observation.
      *
      * @param uuid the account UUID
      * @param name the observed name
@@ -99,8 +86,7 @@ public final class NameService implements LifecycleComponent, Listener {
      * Resolves the display name for an account without blocking.
      *
      * @param uuid the account UUID, possibly null
-     * @return the cached name, or the UUID string on a miss; an asynchronous
-     *         fill is scheduled on a miss
+     * @return the cached name, or the UUID string on a miss; an asynchronous fill is scheduled on a miss
      */
     public String name(final UUID uuid) {
         if (uuid == null) {
@@ -117,12 +103,7 @@ public final class NameService implements LifecycleComponent, Listener {
     /**
      * Resolves a name to a known account without blocking the caller.
      *
-     * <p>The online set and the platform's offline-player cache answer
-     * synchronously; a miss consults the persisted username history, which is
-     * case-insensitive. A name unknown to every source resolves to null. No
-     * remote lookup is performed: this method identifies accounts the server
-     * has observed, which is the population every display and investigation
-     * path operates over.
+     * <p>The online set and the platform's offline-player cache answer synchronously; a miss consults the persisted username history, which is case-insensitive. A name unknown to every source resolves to null. No remote lookup is performed: this method identifies accounts the server has observed, which is the population every display and investigation path operates over.
      *
      * @param name the account name
      * @return a stage yielding the account, or null when unknown

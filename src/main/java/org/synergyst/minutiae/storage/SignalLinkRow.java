@@ -1,13 +1,9 @@
 package org.synergyst.minutiae.storage;
 
 /**
- * A single edge input to the fingerprint cluster computation: one persisted
- * signal joined to the account that bears it.
+ * A single edge input to the fingerprint cluster computation: one persisted signal joined to the account that bears it.
  *
- * <p>Rows are streamed in ascending {@code (type, value)} order so that a
- * consumer may union all accounts sharing an identical signal by scanning
- * contiguous runs. The layout is a flat tuple to avoid intermediate object
- * graphs during bulk traversal.
+ * <p>Rows are streamed in ascending {@code (type, value)} order so that a consumer may union all accounts sharing an identical signal by scanning contiguous runs. The layout is a flat tuple to avoid intermediate object graphs during bulk traversal.
  *
  * @param type  signal type code
  * @param value signal value

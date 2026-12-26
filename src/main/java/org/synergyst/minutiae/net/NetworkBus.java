@@ -5,10 +5,7 @@ import java.util.UUID;
 /**
  * Publication surface of the network layer.
  *
- * <p>Publishers fire and forget: publication is asynchronous, failures are
- * logged by the implementation, and no caller blocks on delivery. The
- * {@link #NOOP} instance backs standalone deployments so that call sites
- * carry no conditional logic.
+ * <p>Publishers fire and forget: publication is asynchronous, failures are logged by the implementation, and no caller blocks on delivery. The {@link #NOOP} instance backs standalone deployments so that call sites carry no conditional logic.
  */
 public interface NetworkBus {
 
@@ -32,8 +29,7 @@ public interface NetworkBus {
     void publishKick(UUID subject, String reason);
 
     /**
-     * Requests behavioural-state reconciliation of the subject on every
-     * other instance.
+     * Requests behavioural-state reconciliation of the subject on every other instance.
      *
      * @param subject the subject account
      */

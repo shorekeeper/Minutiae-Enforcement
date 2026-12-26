@@ -3,9 +3,7 @@ package org.synergyst.minutiae.fingerprint;
 /**
  * The outcome of correlating two accounts' temporal activity.
  *
- * <p>{@code behaviouralBits} is the bounded log-odds adjustment, in bits, to be
- * added to a field-agreement match score; the remaining fields are the raw
- * observations that compose it, retained for explanation.
+ * <p>{@code behaviouralBits} is the bounded log-odds adjustment, in bits, to be added to a field-agreement match score; the remaining fields are the raw observations that compose it, retained for explanation.
  *
  * @param behaviouralBits bounded log-odds adjustment in bits
  * @param overlapPairs    number of simultaneous-presence interval pairs

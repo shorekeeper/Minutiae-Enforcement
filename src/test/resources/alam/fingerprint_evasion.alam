@@ -1,0 +1,220 @@
+// Unit: response to the Evasion event.
+// Source of the event: FingerprintService.onPreLogin publishes one Evasion event per login whose assessment found a candidate, whatever the score. Fields: score (Real, posterior probability), banned (Text, UUID of the best-matching sanctioned account). The event is raised on the pre-login thread, before the subject is in the online set.
+// Consequences for a guard on this event: is_online(e.subject) is false; fingerprint_score(e.subject) reads a cache whose fill needs an online player, so it answers 0.0 and caches that for 30 seconds; precedent() answers 0 on a cache miss. Read e.score, never fingerprint_score(), in an Evasion rule.
+// Gate order for this event kind: breaker, guard, trigger state, verdict, standard of proof, throttle. The standard compares e.score with standards.<measure> of the measure the verdict asks for; a shortfall is BELOW_STANDARD and takes no unit of the throttle.
+
+// const-decl = "const" type IDENT "=" expr ";"
+// Elab: initializers are checked under PURE with no coercion: a Real constant needs a REAL literal, and "10m" is a DURATION token typed as the primitive Duration.
+// Eval: values are bound in the root Env; the rule closures below capture that Env and read the constants at dispatch.
+// The three thresholds repeat the default standards of MUTE and QUARANTINE (0.60), SUSPENSION (0.80) and CUSTODY (0.95). No load-time check ties a threshold to its standard: a standard raised in configuration turns the affected branch into BELOW_STANDARD rejections.
+const Real CERTAIN  = 0.95;
+const Real PROBABLE = 0.80;
+const Real POSSIBLE = 0.60;
+
+// The cooldown equals the default double-jeopardy.window. Every layout and literal of this unit cites P.5.1, so a second sanction inside that window would be refused by the executor; the cooled trigger keeps such firings from reaching it.
+const Duration RELOG_COOLDOWN = 10m;
+
+// Names compared with e.subject_name, case-sensitively. The engine already drops pairs recorded with "/me-ban fingerprint exempt" before the event is published; the list exists to show a list-typed template argument.
+const Text[] SHARED_HOUSEHOLD = { "ExampleSibling", "ExampleParent" };
+
+// schema-decl = "schema" IDENT "{" { type IDENT ";" } "}"        type = IDENT [ "<" type { "," type } ">" ] { "[" "]" }
+// Elab: "Bool" and "Annotation[]" are admissible field types. "Annotation" is resolved through the sum roots after the primitive namespace and the schemas miss; "[]" wraps it in a list type.
+schema HoldRow {
+    Text key;
+    Text label;
+    Measure measure;
+    Duration base;
+    Int factor;
+    Bool terminal;
+    Annotation[] carried;
+}
+
+// transform-decl = "transform" "<" type "->" type ">" IDENT "=" expr ";"        select-expr = "select" "{" branch { "," branch } [ "," ] "otherwise" "=>" expr [ "," ] "}"
+// Elab: the select sits in check mode: the field type Escalation is pushed into both branch bodies, and the condition must be Bool. "Duration * Int" yields Duration. ".annotations = r.carried" is a field access typed Annotation[], identical to the field type.
+// Eval: the transform is bound as a closure and runs once per matrix row during the expansion. The select picks the ladder at compile time, so the stamped layout carries plain data.
+// R003 admits the permanent term only as the final rung, which is where the first branch puts it.
+transform<HoldRow -> Layout> to_hold = (r) -> Layout {
+    .key         = concat("fp_", lower(trim(r.key))),
+    .rule        = P.5.1,
+    .reason      = r.label,
+    .measure     = r.measure,
+    .duration    = Duration::Fixed(r.base),
+    .escalation  = select {
+        r.terminal => Escalation::Steps({
+            Duration::Fixed(r.base),
+            Duration::Fixed(r.base * r.factor),
+            Duration::Permanent,
+        }),
+        otherwise  => Escalation::Steps({
+            Duration::Fixed(r.base),
+            Duration::Fixed(r.base * r.factor),
+        }),
+    },
+    .annotations = r.carried,
+};
+
+// matrix-decl = "matrix" "<" type ">" IDENT "{" { "row" "(" [ expr { "," expr } ] ")" ";" } "}"
+// Elab: seven cells per row, checked positionally. The last cell is a list literal checked against Annotation[]; "true" and "false" are keyword literals.
+// Stamped by the expansion below:
+//   fp_evasion   P.5.1, SUSPENSION, Fixed(7d),  Steps { 7d, 28d, permanent }, { Escalate, Notify("staff") }
+//   fp_watch     P.5.1, QUARANTINE, Fixed(30m), Steps { 30m, 1h },            { Notify("staff") }
+// fp_evasion carries Escalate, so its ladder is engaged for every sanction issued under it. fp_watch declares a ladder and no Escalate: the ladder stays unused unless the descriptor engages it.
+matrix<HoldRow> fp_tiers {
+    row(" Evasion ", "Probable ban evasion", Measure::SUSPENSION, 7d, 4, true, { Annotation::Escalate, Annotation::Notify("staff") });
+    row("watch", "Possible ban evasion, held for review", Measure::QUARANTINE, 30m, 2, false, { Annotation::Notify("staff") });
+}
+
+// expand-decl = "expand" expr ";"
+// Verify: R001 the rule exists, R002 temporal measure with a positive Fixed span, R003 ladder shape, R004 key, R005 layout-scoped annotations only.
+// Lower: two LayoutDefinition values. A key that layouts.yml already defines wins there and the stamped definition is dropped with a warning.
+expand to_hold(fp_tiers);
+
+// template-decl = "template" "<" type IDENT { "," type IDENT } ">" [ "where" "{" expr ";" { expr ";" } "}" ] ( "verdict" | "guard" ) IDENT "=" expr ";"
+// Elab: a list of an admissible type is an admissible parameter (one level only). The constraint is Bool under PURE; length() is polymorphic over Text and lists. The body is typed against the base Event, so only subject and subject_name are readable.
+// Dispatch: the instantiation sits inside rule guards, so it is performed by the runtime interpreter at the first event and memoised under the canonical key of the list value. The constraint is tested at that point; a violation is a guard fault (GUARD_ERROR).
+template<Text[] NAMES>
+where {
+    length(NAMES) <= 64;
+}
+guard outside = (e) -> !contains(NAMES, e.subject_name);
+
+// A verdict template over a measure, a finite span and one annotation.
+// Elab: the body is checked against (Event) -> Sanction under PURE. "A" is a value of the Annotation sum and is a legal list item.
+// Verify: every instantiation whose arguments are statically known is walked with M, D and A bound, once per distinct argument vector: R006 for M against Fixed(D), R007 and R009 for A.
+template<Measure M, Duration D, Annotation A>
+where {
+    D >= 10m;
+    D <= 30d;
+}
+verdict fp_direct = (e) -> Sanction {
+    .target      = e.subject,
+    .layout      = "",
+    .cite        = { P.5.1 },
+    .measure     = M,
+    .duration    = Duration::Fixed(D),
+    .escalation  = Escalation::None,
+    .annotations = {
+        A,
+        Annotation::Reason(concat("possible ban evasion by ", e.subject_name)),
+    },
+    .attribution = Attribution::System,
+    .dry_run     = DryRun::InheritSafety,
+};
+
+// template-spec = "template" "<" ">" ( "verdict" | "guard" ) IDENT "<" sarg { "," sarg } ">" "=" expr ";"        sarg = "_" | add-expr [ ".." add-expr ]
+// A range argument needs an ordered parameter type (E042 otherwise); the bounds are inclusive. Every primary parameter stays in scope, wildcard positions included.
+// Selection in this unit: <SUSPENSION, 30d, Silent> selects this body, <MUTE, 1h, Silent> the primary.
+template<> verdict fp_direct<_, 7d..30d, _> = (e) -> Sanction {
+    .target      = e.subject,
+    .layout      = "",
+    .cite        = { P.5.1 },
+    .measure     = M,
+    .duration    = Duration::Fixed(D),
+    .escalation  = Escalation::None,
+    .annotations = {
+        A,
+        Annotation::Notify("staff"),
+        Annotation::Reason(concat("extended evasion hold for ", concat(e.subject_name, concat(": ", text(D))))),
+    },
+    .attribution = Attribution::System,
+    .dry_run     = DryRun::InheritSafety,
+};
+
+// rule-decl = "rule" "<" IDENT { "," IDENT } ">" IDENT [ "exclusive" ] "{" "condition" "{" "trigger" "=" expr ";" "guard" "=" expr ";" "}" "=>" "verdict" "=" expr ";" "}"
+// Trigger: record-form construction of Trigger::Cooled; the constant is read at compile time and the trigger lowers to Cooled(600000 ms), partitioned by subject. The guard runs first, so only a passing event starts the span.
+// Parse: "outside<SHARED_HOUSEHOLD>(e)" is an instantiation because the '<' follows a bare name and the closing '>' is followed by '('. In "e.score < CERTAIN" the '<' follows a member access and is always the relational operator.
+// Verdict: the service never publishes an empty "banned"; "/alam simulate evasion" does, so the first branch is the simulation path. Both branches are static, so both are verified: the instantiation selects the range specialisation (SUSPENSION, Fixed(30d)); the literal is CUSTODY with Duration::Permanent.
+// Issuance: under the default cosign policy a CUSTODY sanction is recorded awaiting a second signature and imposes nothing until it is given. Shadow admits the subject at the door and isolates the subject on join.
+// exclusive: once guard and trigger hold, Evasion candidates ordered after this rule are not gated, including rules of other units with a lower priority. COOLING does not claim the event.
+rule<Evasion> evasion_confirmed exclusive {
+    condition {
+        trigger = Trigger::Cooled { .every = RELOG_COOLDOWN };
+        guard   = (e) -> e.score >= CERTAIN && outside<SHARED_HOUSEHOLD>(e);
+    }
+    => verdict = (e) -> select {
+        e.banned == "" => fp_direct<Measure::SUSPENSION, 30d, Annotation::Silent>(e),
+        otherwise      => Sanction {
+            .target      = e.subject,
+            .layout      = "",
+            .cite        = { P.5.1 },
+            .measure     = Measure::CUSTODY,
+            .duration    = Duration::Permanent,
+            .escalation  = Escalation::None,
+            .annotations = {
+                Annotation::Shadow,
+                Annotation::Notify("staff"),
+                Annotation::Reason(concat("confirmed ban evasion, matches ", e.banned)),
+            },
+            .attribution = Attribution::System,
+            .dry_run     = DryRun::InheritSafety,
+        },
+    };
+}
+
+// A sanction under a stamped layout. Fields are read differently beside a layout:
+//   .cite        empty: the primary rule is the layout's (P.5.1).
+//   .measure     travels as a commutation; SUSPENSION equals the layout's measure, so no commutation grant is needed.
+//   .duration    Duration::Permanent defers the span to the layout; the ladder then selects the rung by precedent under P.5.1: 7d, 28d, permanent.
+//   .escalation  None is enough: the layout's own Escalate engages the ladder.
+// The binding block scopes over the whole record. "e.score * 100.0" is Real * Real (an Int literal would be E019); round() is the explicit Real -> Int conversion.
+// Verify: pct depends on the event and is opaque to the verifier; it only feeds Annotation::Reason, which materialises to the reason override and has no catalogue entry. One LayoutUse is recorded and checked at binding: R012 the layout exists, R009 the grants of its annotations (escalate, notify).
+rule<Evasion> evasion_probable exclusive {
+    condition {
+        trigger = Trigger::Cooled { .every = RELOG_COOLDOWN };
+        guard   = (e) -> e.score >= PROBABLE && e.score < CERTAIN && outside<SHARED_HOUSEHOLD>(e);
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "fp_evasion",
+        .cite        = {},
+        .measure     = Measure::SUSPENSION,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::None,
+        .annotations = {
+            Annotation::Reason(concat("probable ban evasion, ", concat(text(pct), concat("% match with ", e.banned)))),
+        },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    } where {
+        pct = round(e.score * 100.0),
+    };
+}
+
+// match-expr = "match" "(" expr ")" "{" arm { "," arm } [ "," ] "}"        pattern = INT [ ".." INT ] | "_" | IDENT { "::" IDENT }
+// Match over Int: the unguarded '_' arm is mandatory (E011). The subject is a name bound by the trailing binding block, which scopes over the whole match.
+// First arm: Escalation::Steps under fp_watch only switches escalation on; its list is not transported, and the ladder applied is the layout's (30m, 1h).
+// Second arm: <MUTE, 1h, Silent> selects the primary template body.
+// Both arms are static per field, so the verifier checks each literal by itself; the standard of proof of QUARANTINE and MUTE (0.60) equals the guard's lower bound.
+rule<Evasion> evasion_possible {
+    condition {
+        trigger = Trigger::Cooled { .every = RELOG_COOLDOWN };
+        guard   = (e) -> e.score >= POSSIBLE && e.score < PROBABLE && outside<SHARED_HOUSEHOLD>(e);
+    }
+    => verdict = (e) -> match (pct) {
+        70..100 => Sanction {
+            .target      = e.subject,
+            .layout      = "fp_watch",
+            .cite        = {},
+            .measure     = Measure::QUARANTINE,
+            .duration    = Duration::Permanent,
+            .escalation  = Escalation::Steps({ Duration::Fixed(30m) }),
+            .annotations = {
+                Annotation::Reason(concat("possible ban evasion, held for review (", concat(text(pct), "%)"))),
+            },
+            .attribution = Attribution::System,
+            .dry_run     = DryRun::InheritSafety,
+        },
+        _       => fp_direct<Measure::MUTE, 1h, Annotation::Silent>(e),
+    } where {
+        pct = round(e.score * 100.0),
+    };
+}
+
+// automaton-decl = "automaton" IDENT [ ":" IDENT ] "{" { auto-item } "}"        auto-item = "priority" [ "-" ] INT ";" | "use" IDENT ";" | "override" "<" IDENT ">" "use" IDENT ";"
+// Lower: fingerprint_response -> [ evasion_confirmed, evasion_probable, evasion_possible ], priority 50. Candidates of one priority keep their load order, so the three bands are tried from the strictest down; the guards are disjoint, so at most one holds per event.
+automaton fingerprint_response {
+    priority 50;
+    use evasion_confirmed;
+    use evasion_probable;
+    use evasion_possible;
+}

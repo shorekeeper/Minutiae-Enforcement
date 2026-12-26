@@ -3,11 +3,7 @@ package org.synergyst.minutiae.measure;
 /**
  * Enumeration of enforcement measures, ordered by severity.
  *
- * <p>The severity ordinal establishes a total order used to classify a
- * {@code @commute} as a mitigation (toward lower severity) or an aggravation
- * (toward higher severity). The temporal kind constrains the relationship
- * between a measure and a duration: instantaneous measures forbid a duration,
- * temporal measures require one, and permanent measures fix it.
+ * <p>The severity ordinal establishes a total order used to classify a {@code @commute} as a mitigation (toward lower severity) or an aggravation (toward higher severity). The temporal kind constrains the relationship between a measure and a duration: instantaneous measures forbid a duration, temporal measures require one, and permanent measures fix it.
  */
 public enum Measure {
 

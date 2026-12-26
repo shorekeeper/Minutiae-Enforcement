@@ -14,11 +14,7 @@ import java.util.Map;
 /**
  * Translates chat events into dispatch facts.
  *
- * <p>The handler runs at monitor priority so that its observation does not
- * influence chat delivery, and never cancels the event: engine effects are
- * expressed through issued sanctions, not by suppressing the triggering
- * message. The message component is serialised to plain text; the
- * {@code length} fact carries the serialised length.
+ * <p>The handler runs at monitor priority so that its observation does not influence chat delivery, and never cancels the event: engine effects are expressed through issued sanctions, not by suppressing the triggering message. The message component is serialised to plain text; the {@code length} fact carries the serialised length.
  */
 public final class ChatEventListener implements Listener {
 

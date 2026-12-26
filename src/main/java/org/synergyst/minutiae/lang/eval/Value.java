@@ -9,12 +9,7 @@ import java.util.List;
 /**
  * A compile-time value of the definition language.
  *
- * <p>Values are immutable. Aggregate values reference their types so that
- * field access and rendering require no side lookup. Function values are
- * closures over an {@link Env} chain, composed function values pair an outer
- * and an inner applicable, and the distinguished always-guard is its own
- * variant. Rule values pair reduced trigger data with unreduced guard and
- * verdict function values.
+ * <p>Values are immutable. Aggregate values reference their types so that field access and rendering require no side lookup. Function values are closures over an {@link Env} chain, composed function values pair an outer and an inner applicable, and the distinguished always-guard is its own variant. Rule values pair reduced trigger data with unreduced guard and verdict function values.
  */
 public sealed interface Value permits Value.BoolV, Value.IntV, Value.RealV,
         Value.TextV, Value.DurV, Value.RuleIdV, Value.VariantV, Value.RecordV,
@@ -91,27 +86,31 @@ public sealed interface Value permits Value.BoolV, Value.IntV, Value.RealV,
     }
 
     /**
-     * A residual rule: reduced trigger data with guard and verdict function
-     * values.
+     * A residual rule: reduced trigger data with guard and verdict function values.
      *
      * @param name    rule name; synthesised for expanded rules
      * @param events  ordered event types the rule observes
      * @param trigger reduced trigger variant
      * @param guard   guard value: a closure or the always-guard
-     * @param verdict verdict value: a closure
+     * @param verdict   verdict value: a closure
+     * @param exclusive whether a firing suppresses the candidates ordered after it; only a declared rule can be exclusive, a rule produced by construction or expansion never is
      */
     record RuleV(String name, List<Type.Event> events, VariantV trigger,
-                 Value guard, Value verdict) implements Value {
+                 Value guard, Value verdict, boolean exclusive) implements Value {
 
         /** Returns a copy of this rule under another name. */
         public RuleV named(final String newName) {
-            return new RuleV(newName, events, trigger, guard, verdict);
+            return new RuleV(newName, events, trigger, guard, verdict, exclusive);
+        }
+
+        /** Returns a copy of this rule with the given exclusivity. */
+        public RuleV withExclusive(final boolean value) {
+            return new RuleV(name, events, trigger, guard, verdict, value);
         }
     }
 
     /**
-     * Structural value equality, defined over every value form that can occur
-     * in a compile-time comparison. Function values compare by identity.
+     * Structural value equality, defined over every value form that can occur in a compile-time comparison. Function values compare by identity.
      *
      * @param a first value
      * @param b second value
@@ -159,9 +158,7 @@ public sealed interface Value permits Value.BoolV, Value.IntV, Value.RealV,
     }
 
     /**
-     * Renders a canonical key for a value, used for template-instantiation
-     * memoisation. Two values render equal keys exactly when {@link #equal}
-     * holds; function values never occur as instantiation arguments.
+     * Renders a canonical key for a value, used for template-instantiation memoisation. Two values render equal keys exactly when {@link #equal} holds; function values never occur as instantiation arguments.
      *
      * @param v the value
      * @return the canonical key

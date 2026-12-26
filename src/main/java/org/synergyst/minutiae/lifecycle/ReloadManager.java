@@ -8,11 +8,7 @@ import java.util.List;
 /**
  * Ordered registry of reloadable components.
  *
- * <p>Components are reloaded in registration order, which callers arrange to
- * respect inter-component dependencies: sources that others validate against are
- * reloaded first. Each component's failure is caught, logged, and counted; a
- * failing component does not halt the reload of the remainder, since its own
- * contract guarantees its prior state survives a failed rebuild.
+ * <p>Components are reloaded in registration order, which callers arrange to respect inter-component dependencies: sources that others validate against are reloaded first. Each component's failure is caught, logged, and counted; a failing component does not halt the reload of the remainder, since its own contract guarantees its prior state survives a failed rebuild.
  *
  * <p>The manager is main-thread only, consistent with the reload contract.
  */

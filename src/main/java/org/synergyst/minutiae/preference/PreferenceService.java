@@ -16,12 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * In-memory cache of per-staff report preferences, backed by persistent storage.
  *
- * <p>The single tracked preference is verbosity of the executor's own report:
- * verbose recipients see a multi-line breakdown, others a compact one-line
- * summary. The cache is populated asynchronously on join and cleared on quit;
- * a write-through updates both cache and storage. Reads are synchronous and
- * lock-free, defaulting to verbose when no entry is cached, which covers the
- * console sender and any player whose asynchronous load has not yet completed.
+ * <p>The single tracked preference is verbosity of the executor's own report: verbose recipients see a multi-line breakdown, others a compact one-line summary. The cache is populated asynchronously on join and cleared on quit; a write-through updates both cache and storage. Reads are synchronous and lock-free, defaulting to verbose when no entry is cached, which covers the console sender and any player whose asynchronous load has not yet completed.
  */
 public final class PreferenceService implements Listener {
 
@@ -65,8 +60,7 @@ public final class PreferenceService implements Listener {
      * Reports whether a sender receives verbose reports.
      *
      * @param sender the sender
-     * @return {@code true} for the console, or for a player whose cached
-     *         preference is verbose or absent
+     * @return {@code true} for the console, or for a player whose cached preference is verbose or absent
      */
     public boolean isVerbose(final CommandSender sender) {
         if (sender instanceof Player player) {

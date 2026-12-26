@@ -9,16 +9,9 @@ import java.util.List;
 /**
  * Whitespace tokeniser that respects double-quote and parenthesis grouping.
  *
- * <p>Tokens are delimited by unquoted, top-level whitespace. A double-quoted
- * span suppresses delimiting until its closing quote; a backslash escapes the
- * following character within a quoted span. A parenthesised span, tracked by
- * nesting depth, likewise suppresses delimiting so that annotation parameter
- * lists such as {@code @notify(staff-chat, discord)} survive as a single token.
+ * <p>Tokens are delimited by unquoted, top-level whitespace. A double-quoted span suppresses delimiting until its closing quote; a backslash escapes the following character within a quoted span. A parenthesised span, tracked by nesting depth, likewise suppresses delimiting so that annotation parameter lists such as {@code @notify(staff-chat, discord)} survive as a single token.
  *
- * <p>Quotes and parentheses are preserved verbatim in the emitted tokens;
- * unquoting and parameter parsing occur in later stages. The scan is a single
- * left-to-right pass with no backtracking. Violations raise keyed exceptions
- * rendered in the sender's locale at the command boundary.
+ * <p>Quotes and parentheses are preserved verbatim in the emitted tokens; unquoting and parameter parsing occur in later stages. The scan is a single left-to-right pass with no backtracking. Violations raise keyed exceptions rendered in the sender's locale at the command boundary.
  */
 public final class CommandTokenizer {
 
@@ -30,8 +23,7 @@ public final class CommandTokenizer {
      *
      * @param input the raw command remainder
      * @return the ordered token list; empty when input is blank
-     * @throws CommandParseException on an unterminated quote or unbalanced
-     *                               parentheses
+     * @throws CommandParseException on an unterminated quote or unbalanced parentheses
      */
     public static List<String> tokenize(final String input) {
         final List<String> tokens = new ArrayList<>(8);

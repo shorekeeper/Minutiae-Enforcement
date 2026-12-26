@@ -12,13 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Collects declarative command trees and registers them with the Paper command
- * registrar in a single lifecycle handler.
+ * Collects declarative command trees and registers them with the Paper command registrar in a single lifecycle handler.
  *
- * <p>Roots are staged via {@link #register(Node, String)} during boot and
- * committed by {@link #arm()}, which installs the registrar handler. Each root
- * must compile to a Brigadier literal node; a non-literal root is a programming
- * error and is rejected at registration time.
+ * <p>Roots are staged via {@link #register(Node, String)} during boot and committed by {@link #arm()}, which installs the registrar handler. Each root must compile to a Brigadier literal node; a non-literal root is a programming error and is rejected at registration time.
  */
 @ApiStatus.Experimental
 public final class Dispatcher {
@@ -49,9 +45,7 @@ public final class Dispatcher {
     }
 
     /**
-     * Installs the registrar lifecycle handler that compiles and registers every
-     * staged root. Compilation is deferred to handler invocation, as required by
-     * the Paper command lifecycle.
+     * Installs the registrar lifecycle handler that compiles and registers every staged root. Compilation is deferred to handler invocation, as required by the Paper command lifecycle.
      */
     @SuppressWarnings("UnstableApiUsage")
     public void arm() {

@@ -15,21 +15,11 @@ import org.synergyst.minutiae.storage.Storage;
 /**
  * Periodic background maintenance.
  *
- * <p>Three concerns run on the sweep tick and two on coarser multiples of it.
- * Every tick deactivates sanctions whose temporal window has elapsed, evicts
- * stale fingerprint sessions, sweeps fully-expired behavioural records, and
- * reconciles concealment for online players. On its own multiple the tick
- * rebuilds the fingerprint frequency aggregate, and on another the tick prunes
- * rows past their retention horizons.
+ * <p>Three concerns run on the sweep tick and two on coarser multiples of it. Every tick deactivates sanctions whose temporal window has elapsed, evicts stale fingerprint sessions, sweeps fully-expired behavioural records, and reconciles concealment for online players. On its own multiple the tick rebuilds the fingerprint frequency aggregate, and on another the tick prunes rows past their retention horizons.
  *
- * <p>Coarse work is scheduled by counter rather than by a second timer: one
- * timer keeps the ordering of storage operations deterministic and avoids two
- * tasks contending for the connection pool.
+ * <p>Coarse work is scheduled by counter rather than by a second timer: one timer keeps the ordering of storage operations deterministic and avoids two tasks contending for the connection pool.
  *
- * <p>The task runs on the main thread because it consults the online-player set
- * and manipulates cross-player visibility. Every storage operation it triggers is
- * dispatched to the asynchronous scheduler and observed through a completion
- * stage, so no tick blocks on I/O.
+ * <p>The task runs on the main thread because it consults the online-player set and manipulates cross-player visibility. Every storage operation it triggers is dispatched to the asynchronous scheduler and observed through a completion stage, so no tick blocks on I/O.
  */
 public final class MaintenanceService implements LifecycleComponent {
 
@@ -87,8 +77,7 @@ public final class MaintenanceService implements LifecycleComponent {
         this.retention = retention;
         this.intervalTicks = Math.max(1L, intervalSeconds) * 20L;
         this.sessionGraceMillis = Math.max(0L, sessionGraceSeconds) * 1000L;
-        // Coarse cadences are expressed as whole sweeps, floored at one so that a
-        // configured period shorter than the sweep period collapses to every tick.
+        // Coarse cadences are expressed as whole sweeps, floored at one so that a configured period shorter than the sweep period collapses to every tick.
         this.refreshEverySweeps =
                 Math.max(1L, (Math.max(1L, refreshSeconds) * 20L) / this.intervalTicks);
         this.pruneEverySweeps =
@@ -135,8 +124,7 @@ public final class MaintenanceService implements LifecycleComponent {
         final int evicted = sessions.evictStale(now, sessionGraceMillis);
         final int removed = behaviour.sweepExpired(now);
 
-        // The emptiness guard keeps the idle case to one map read; without any
-        // behavioural state there is nothing to reveal.
+        // The emptiness guard keeps the idle case to one map read; without any behavioural state there is nothing to reveal.
         if (!behaviour.isEmpty()) {
             for (final Player player : plugin.getServer().getOnlinePlayers()) {
                 effects.reconcileConcealment(player, now);

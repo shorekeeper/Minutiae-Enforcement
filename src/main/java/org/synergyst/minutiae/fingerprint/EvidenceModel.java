@@ -7,21 +7,11 @@ import java.util.List;
 /**
  * Calibrated probabilistic scorer for candidate identity matches.
  *
- * <p>The model implements the Fellegi-Sunter record-linkage rule over both
- * agreements and disagreements, combining the evidence of individually weak
- * signals into a single calibrated posterior probability of shared identity.
- * It is immutable after construction and safe for concurrent scoring; belief
- * updates are effected by publishing a new instance.
+ * <p>The model implements the Fellegi-Sunter record-linkage rule over both agreements and disagreements, combining the evidence of individually weak signals into a single calibrated posterior probability of shared identity. It is immutable after construction and safe for concurrent scoring; belief updates are effected by publishing a new instance.
  *
  * <h2>Model</h2>
  *
- * <p>For each signal type {@code t} define the match and non-match likelihoods
- * of an agreement, {@code m_t = P(agree_t | M)} and {@code u_t = P(agree_t | U)}.
- * An observed agreement contributes {@code log2(m_t / u_t)} bits; an observed
- * disagreement contributes {@code log2((1 - m_t) / (1 - u_t))} bits, which is
- * negative whenever the value is rarer than the type's reliability. A type on
- * which the candidate holds no stored value contributes nothing. In base-2
- * logarithms the posterior odds are a sum:
+ * <p>For each signal type {@code t} define the match and non-match likelihoods of an agreement, {@code m_t = P(agree_t | M)} and {@code u_t = P(agree_t | U)}. An observed agreement contributes {@code log2(m_t / u_t)} bits; an observed disagreement contributes {@code log2((1 - m_t) / (1 - u_t))} bits, which is negative whenever the value is rarer than the type's reliability. A type on which the candidate holds no stored value contributes nothing. In base-2 logarithms the posterior odds are a sum:
  * <pre>
  *   S = log2 O(M) + sum over observations of weight
  *   P(M | evidence) = 1 / (1 + 2^(-S))
@@ -29,40 +19,19 @@ import java.util.List;
  *
  * <h2>Hierarchical dependence gating</h2>
  *
- * <p>The independence assumption fails structurally for signal types derived
- * from one attribute: a full-address agreement entails the subnet, provider,
- * and reverse-DNS agreements, and a subnet disagreement entails a full-address
- * disagreement. Within one dependence family the model therefore admits at most
- * two facts: the most specific agreement, and the coarsest disagreement that is
- * more specific than that agreement. Every other observation of the family is
- * dominated and contributes exactly zero bits while remaining in the
- * explanation. A family with no agreement admits its coarsest disagreement
- * only, since the finer disagreements are entailed by it.
+ * <p>The independence assumption fails structurally for signal types derived from one attribute: a full-address agreement entails the subnet, provider, and reverse-DNS agreements, and a subnet disagreement entails a full-address disagreement. Within one dependence family the model therefore admits at most two facts: the most specific agreement, and the coarsest disagreement that is more specific than that agreement. Every other observation of the family is dominated and contributes exactly zero bits while remaining in the explanation. A family with no agreement admits its coarsest disagreement only, since the finer disagreements are entailed by it.
  *
  * <h2>Estimation of the non-match likelihood</h2>
  *
- * <p>The coincidental-agreement probability of a value is estimated by the
- * inverse-document-frequency estimate {@code u = n_v / N}, where {@code n_v}
- * distinct accounts bear the value out of a corpus of {@code N}, clamped to
- * {@code [1/max(N,2), 1 - eps]}. For a disagreement the stored value's
- * frequency is used.
+ * <p>The coincidental-agreement probability of a value is estimated by the inverse-document-frequency estimate {@code u = n_v / N}, where {@code n_v} distinct accounts bear the value out of a corpus of {@code N}, clamped to {@code [1/max(N,2), 1 - eps]}. For a disagreement the stored value's frequency is used.
  *
  * <h2>Reliability, decay, attenuation, bounding</h2>
  *
- * <p>The reliability {@code m_t} is the lower confidence estimate of a
- * {@link BetaBelief}. Each weight is clamped to the symmetric cap, scaled by
- * the type's temporal decay of the observation age, and, when the probe address
- * is classified as a datacenter or proxy network, every address-family weight
- * is additionally scaled by the configured attenuation in both directions: a
- * shared exit node neither confirms nor refutes shared identity.
+ * <p>The reliability {@code m_t} is the lower confidence estimate of a {@link BetaBelief}. Each weight is clamped to the symmetric cap, scaled by the type's temporal decay of the observation age, and, when the probe address is classified as a datacenter or proxy network, every address-family weight is additionally scaled by the configured attenuation in both directions: a shared exit node neither confirms nor refutes shared identity.
  *
  * <h2>Complexity</h2>
  *
- * <p>Per-type logarithms, family ordinals, and ranks are precomputed at
- * construction. Scoring performs two linear passes over the observations with
- * one logarithm, one exponential, and a constant number of arithmetic
- * operations per observation, and no allocation on the numeric path beyond the
- * optional explanation list.
+ * <p>Per-type logarithms, family ordinals, and ranks are precomputed at construction. Scoring performs two linear passes over the observations with one logarithm, one exponential, and a constant number of arithmetic operations per observation, and no allocation on the numeric path beyond the optional explanation list.
  */
 public final class EvidenceModel {
 
@@ -112,8 +81,7 @@ public final class EvidenceModel {
      * Builds a model from configuration and a per-type reliability belief table.
      *
      * @param config  the evidence configuration
-     * @param beliefs reliability beliefs indexed by {@link SignalType#code()};
-     *                its length must equal the number of signal types
+     * @param beliefs reliability beliefs indexed by {@link SignalType#code()}; its length must equal the number of signal types
      * @return the constructed model
      * @throws IllegalArgumentException if the belief table length is wrong
      */
@@ -130,9 +98,7 @@ public final class EvidenceModel {
         final int[] famOrd = new int[types.length];
         final int[] famRank = new int[types.length];
         for (int t = 0; t < types.length; t++) {
-            // The conservative estimate attenuates both directions: a lower m
-            // yields a smaller agreement weight and a smaller-magnitude
-            // disagreement weight, so an uncertain type never dominates.
+            // The conservative estimate attenuates both directions: a lower m yields a smaller agreement weight and a smaller-magnitude disagreement weight, so an uncertain type never dominates.
             final double mEff = clamp(copy[t].lowerConfidence(config.shrinkageZ()), M_FLOOR, M_CEIL);
             logMEff[t] = log2(mEff);
             logNotMEff[t] = log2(1.0d - mEff);
@@ -160,16 +126,9 @@ public final class EvidenceModel {
     }
 
     /**
-     * Scores a candidate pair from its observations, supplied in
-     * structure-of-arrays form.
+     * Scores a candidate pair from its observations, supplied in structure-of-arrays form.
      *
-     * <p>The five arrays are parallel and describe {@code count} observations.
-     * For observation {@code i}, {@code agrees[i]} reports whether the probe
-     * value equals the stored value of type {@code types[i]}; {@code values[i]}
-     * is the agreed value or the stored value that disagreed;
-     * {@code accountCounts[i]} is the number of distinct accounts bearing that
-     * value; {@code observedAt[i]} is the epoch-millisecond time of the stored
-     * observation.
+     * <p>The five arrays are parallel and describe {@code count} observations. For observation {@code i}, {@code agrees[i]} reports whether the probe value equals the stored value of type {@code types[i]}; {@code values[i]} is the agreed value or the stored value that disagreed; {@code accountCounts[i]} is the number of distinct accounts bearing that value; {@code observedAt[i]} is the epoch-millisecond time of the stored observation.
      *
      * @param count         number of observations described by the arrays
      * @param types         signal type codes
@@ -191,8 +150,7 @@ public final class EvidenceModel {
         final double uFloor = 1.0 / n;
         final double uCeil = 1.0 - 1.0e-9;
 
-        // Pass one: per family, the most specific agreeing rank and, among
-        // disagreements more specific than it, the coarsest rank.
+        // Pass one: per family, the most specific agreeing rank and, among disagreements more specific than it, the coarsest rank.
         final int[] bestAgree = new int[familyCount];
         final int[] coarsestDisagree = new int[familyCount];
         Arrays.fill(bestAgree, Integer.MAX_VALUE);

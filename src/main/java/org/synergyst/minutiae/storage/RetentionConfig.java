@@ -5,15 +5,9 @@ import org.bukkit.configuration.ConfigurationSection;
 /**
  * Immutable data-retention configuration.
  *
- * <p>Each horizon is expressed in days and bounds the age of rows retained in
- * one auxiliary table. A horizon of zero disables pruning of that table. The
- * authoritative sanction, appeal, and rule records are never pruned; only
- * derived and observational data is subject to a horizon.
+ * <p>Each horizon is expressed in days and bounds the age of rows retained in one auxiliary table. A horizon of zero disables pruning of that table. The authoritative sanction, appeal, and rule records are never pruned; only derived and observational data is subject to a horizon.
  *
- * <p>{@code batchRows} bounds the rows one deletion statement affects on
- * backends that support a row-count bound, so a first prune over a large table
- * does not hold a long write lock. A backend without such a bound executes one
- * statement per table.
+ * <p>{@code batchRows} bounds the rows one deletion statement affects on backends that support a row-count bound, so a first prune over a large table does not hold a long write lock. A backend without such a bound executes one statement per table.
  *
  * @param enabled          master switch
  * @param intervalMinutes  prune period in minutes
@@ -43,8 +37,7 @@ public record RetentionConfig(boolean enabled,
     }
 
     /**
-     * Materialises configuration from a section, applying defaults for absent
-     * values.
+     * Materialises configuration from a section, applying defaults for absent values.
      *
      * @param section the {@code storage.retention} section, or null
      * @return an immutable configuration snapshot

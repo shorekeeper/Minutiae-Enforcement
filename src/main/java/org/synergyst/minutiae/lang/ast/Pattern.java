@@ -5,10 +5,7 @@ import java.util.List;
 /**
  * A pattern of a {@code match} arm.
  *
- * <p>A pattern is an exact integer, an inclusive integer range, an enum-path
- * constant, or the wildcard. Exhaustiveness over the subject type is enforced
- * by elaboration: a match without a wildcard arm must cover its subject type
- * completely, and a match with unreachable arms is rejected.
+ * <p>A pattern is an exact integer, an inclusive integer range, an enum-path constant, or the wildcard. Exhaustiveness over the subject type is enforced by elaboration: a match without a wildcard arm must cover its subject type completely, and a match with unreachable arms is rejected.
  */
 public sealed interface Pattern permits Pattern.IntPat, Pattern.RangePat,
         Pattern.PathPat, Pattern.WildPat {

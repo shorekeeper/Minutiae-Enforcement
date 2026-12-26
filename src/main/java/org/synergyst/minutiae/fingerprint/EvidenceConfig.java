@@ -5,27 +5,13 @@ import org.bukkit.configuration.ConfigurationSection;
 /**
  * Immutable configuration of the Bayesian evidence model.
  *
- * <p>The parameters govern the prior odds of evasion, the conservatism of the
- * reliability estimate, the per-signal evidential cap, the posterior
- * probability at which a login is flagged, and the attenuation applied to
- * address evidence when the connecting address belongs to a hosting or proxy
- * network.
+ * <p>The parameters govern the prior odds of evasion, the conservatism of the reliability estimate, the per-signal evidential cap, the posterior probability at which a login is flagged, and the attenuation applied to address evidence when the connecting address belongs to a hosting or proxy network.
  *
- * @param priorEvasionRate      base rate {@code pi in (0,1)} of evasion among
- *                              connections, defining the prior log-odds
- *                              {@code log2(pi / (1 - pi))}
- * @param shrinkageZ            non-negative number of standard deviations by
- *                              which each reliability estimate is shifted
- *                              downward before use
- * @param weightCapBits         symmetric bound on the evidential weight, in
- *                              bits, that a single observation may contribute
- * @param flagThreshold         posterior probability at or above which a
- *                              candidate is flagged as probable evasion
- * @param datacenterAttenuation factor in {@code [0, 1]} applied to every
- *                              address-family contribution when the probe
- *                              address is classified as a datacenter or proxy
- *                              network; a shared exit node is weak evidence in
- *                              either direction
+ * @param priorEvasionRate      base rate {@code pi in (0,1)} of evasion among connections, defining the prior log-odds {@code log2(pi / (1 - pi))}
+ * @param shrinkageZ            non-negative number of standard deviations by which each reliability estimate is shifted downward before use
+ * @param weightCapBits         symmetric bound on the evidential weight, in bits, that a single observation may contribute
+ * @param flagThreshold         posterior probability at or above which a candidate is flagged as probable evasion
+ * @param datacenterAttenuation factor in {@code [0, 1]} applied to every address-family contribution when the probe address is classified as a datacenter or proxy network; a shared exit node is weak evidence in either direction
  */
 public record EvidenceConfig(double priorEvasionRate,
                              double shrinkageZ,
@@ -62,8 +48,7 @@ public record EvidenceConfig(double priorEvasionRate,
     }
 
     /**
-     * Materialises configuration from a section, applying defaults for absent
-     * values.
+     * Materialises configuration from a section, applying defaults for absent values.
      *
      * @param section the {@code fingerprint.evidence} section, or null
      * @return an immutable configuration snapshot

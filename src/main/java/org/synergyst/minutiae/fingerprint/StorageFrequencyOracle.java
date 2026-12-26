@@ -9,26 +9,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Storage-backed {@link FrequencyOracle} serving from a periodically-rebuilt
- * in-memory snapshot.
+ * Storage-backed {@link FrequencyOracle} serving from a periodically-rebuilt in-memory snapshot.
  *
- * <p>The oracle answers collision statistics from an immutable snapshot rather
- * than a per-query round trip, so that the scoring path performs no I/O and no
- * blocking. A snapshot binds a value-keyed count map to the corpus size recorded
- * at the time it was built. Snapshots are published by wholesale reference
- * assignment to a volatile field; a scoring thread observes either the previous
- * snapshot in full or the next in full, never a partial state.
+ * <p>The oracle answers collision statistics from an immutable snapshot rather than a per-query round trip, so that the scoring path performs no I/O and no blocking. A snapshot binds a value-keyed count map to the corpus size recorded at the time it was built. Snapshots are published by wholesale reference assignment to a volatile field; a scoring thread observes either the previous snapshot in full or the next in full, never a partial state.
  *
- * <p>The key of the count map is the signal type code and value joined by a NUL
- * separator, a character excluded from every signal value produced by the
- * collector, so distinct {@code (type, value)} pairs never collide. A lookup
- * that misses the map returns a count of zero, which the scoring model treats as
- * an unseen value and estimates at the minimum non-match likelihood.
+ * <p>The key of the count map is the signal type code and value joined by a NUL separator, a character excluded from every signal value produced by the collector, so distinct {@code (type, value)} pairs never collide. A lookup that misses the map returns a count of zero, which the scoring model treats as an unseen value and estimates at the minimum non-match likelihood.
  *
- * <p>Rebuilding performs a bounded load of the frequency aggregate and the
- * corpus size on the asynchronous storage scheduler; it must not be invoked on
- * the server main thread. The initial snapshot is empty with a corpus size of
- * one, so the oracle is usable before its first rebuild completes.
+ * <p>Rebuilding performs a bounded load of the frequency aggregate and the corpus size on the asynchronous storage scheduler; it must not be invoked on the server main thread. The initial snapshot is empty with a corpus size of one, so the oracle is usable before its first rebuild completes.
  */
 public final class StorageFrequencyOracle implements FrequencyOracle {
 
@@ -48,8 +35,7 @@ public final class StorageFrequencyOracle implements FrequencyOracle {
     }
 
     /**
-     * Rebuilds the aggregate and reloads the snapshot, blocking on the storage
-     * futures. Intended for invocation from the asynchronous maintenance path.
+     * Rebuilds the aggregate and reloads the snapshot, blocking on the storage futures. Intended for invocation from the asynchronous maintenance path.
      *
      * @param now the rebuild timestamp in epoch milliseconds
      */
@@ -82,7 +68,8 @@ public final class StorageFrequencyOracle implements FrequencyOracle {
         return snapshot.builtAt();
     }
 
-    private static String key(final int type, final String value) {
-        return type + SEP + value;
+    static String key(final int type, final String value) {
+        // The type is rendered first: an int plus a char is integer addition, which would add zero and drop the separator from the key.
+        return Integer.toString(type) + SEP + value;
     }
 }

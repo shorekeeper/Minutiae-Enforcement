@@ -1,0 +1,23 @@
+// Fires when a player invokes /op. Probe: /alam simulate command <player> op x
+
+rule<Command> op_attempt {
+    condition {
+        trigger = Trigger::Atomic;
+        guard = (e) -> e.command == "op";
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.4.1 },
+        .measure     = Measure::WARN,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::None,
+        .annotations = { Annotation::Reason(concat("attempted /op ", e.args)) },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+automaton command_watch {
+    use op_attempt;
+}

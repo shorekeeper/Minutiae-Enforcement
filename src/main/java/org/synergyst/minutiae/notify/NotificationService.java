@@ -23,18 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Renders and dispatches sanction notifications to configured channels.
  *
- * <p>A dispatch is expressed as a message key and its placeholder resolvers,
- * deferring rendering to each channel so that recipient-specific localisation is
- * preserved. STAFF broadcasts render per online recipient in that recipient's
- * locale; CONSOLE renders in the default locale for the console sender; LOG and
- * WEBHOOK render in the default locale and serialise to plain text.
+ * <p>A dispatch is expressed as a message key and its placeholder resolvers, deferring rendering to each channel so that recipient-specific localisation is preserved. STAFF broadcasts render per online recipient in that recipient's locale; CONSOLE renders in the default locale for the console sender; LOG and WEBHOOK render in the default locale and serialise to plain text.
  *
- * <p>Threading is observed per channel. STAFF and CONSOLE delivery touches
- * entities and the console sender and is marshalled to the main thread. LOG
- * writes are thread-agnostic. WEBHOOK posts are performed on the asynchronous
- * scheduler using a shared, timeout-bounded HTTP client; a delivery failure is
- * logged and never propagated. References to undefined channels are reported
- * once per channel name and thereafter ignored.
+ * <p>Threading is observed per channel. STAFF and CONSOLE delivery touches entities and the console sender and is marshalled to the main thread. LOG writes are thread-agnostic. WEBHOOK posts are performed on the asynchronous scheduler using a shared, timeout-bounded HTTP client; a delivery failure is logged and never propagated. References to undefined channels are reported once per channel name and thereafter ignored.
  */
 public final class NotificationService implements LifecycleComponent {
 
@@ -80,8 +71,7 @@ public final class NotificationService implements LifecycleComponent {
     }
 
     /**
-     * Dispatches a notification to the named channels, falling back to the
-     * configured default channels when the supplied collection is empty.
+     * Dispatches a notification to the named channels, falling back to the configured default channels when the supplied collection is empty.
      *
      * @param channelNames lowercased channel names, or empty to use defaults
      * @param key          the message key of the notification template

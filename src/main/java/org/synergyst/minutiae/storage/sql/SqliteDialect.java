@@ -16,15 +16,9 @@ import java.util.SequencedMap;
 /**
  * SQLite dialect.
  *
- * <p>Connections are opened in write-ahead-log journal mode with
- * {@code synchronous} at NORMAL, foreign-key enforcement enabled, and a
- * per-connection busy timeout. The log permits concurrent readers alongside a
- * single writer; write serialisation is internal to the engine and bounded by
- * the busy timeout.
+ * <p>Connections are opened in write-ahead-log journal mode with {@code synchronous} at NORMAL, foreign-key enforcement enabled, and a per-connection busy timeout. The log permits concurrent readers alongside a single writer; write serialisation is internal to the engine and bounded by the busy timeout.
  *
- * <p>Unbounded text is indexable, so both text classes render identically.
- * Deletion admits no row-count bound in the default build, so a prune executes
- * as one statement per table.
+ * <p>Unbounded text is indexable, so both text classes render identically. Deletion admits no row-count bound in the default build, so a prune executes as one statement per table.
  */
 public final class SqliteDialect implements SqlDialect {
 

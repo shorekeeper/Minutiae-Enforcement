@@ -3,18 +3,11 @@ package org.synergyst.minutiae.rule;
 /**
  * Validation for canonical rule identifiers.
  *
- * <p>A valid identifier consists of the literal prefix {@code "P."} followed by
- * one or more numeric segments separated by single dots (e.g. {@code "P.3.2"}).
- * Each segment must contain at least one decimal digit. No leading, trailing, or
- * consecutive dots are permitted beyond the prefix, and no characters other than
- * digits and dots may follow the prefix.
+ * <p>A valid identifier consists of the literal prefix {@code "P."} followed by one or more numeric segments separated by single dots (e.g. {@code "P.3.2"}). Each segment must contain at least one decimal digit. No leading, trailing, or consecutive dots are permitted beyond the prefix, and no characters other than digits and dots may follow the prefix.
  *
- * <p>The identifier is intentionally restricted to ASCII. It avoids the section
- * sign (U+00A7), which doubles as the client-side formatting-code introducer and
- * is unsafe to carry through chat rendering, logging, and text serialisation.
+ * <p>The identifier is intentionally restricted to ASCII. It avoids the section sign (U+00A7), which doubles as the client-side formatting-code introducer and is unsafe to carry through chat rendering, logging, and text serialisation.
  *
- * <p>Validation is a single linear scan without regular expressions,
- * allocations, or backtracking.
+ * <p>Validation is a single linear scan without regular expressions, allocations, or backtracking.
  */
 public final class RuleId {
 
@@ -28,8 +21,7 @@ public final class RuleId {
      * Validates an identifier against the canonical grammar.
      *
      * @param id the identifier to validate
-     * @return {@code null} if the identifier is well-formed, otherwise a short
-     *         diagnostic describing the first violation encountered
+     * @return {@code null} if the identifier is well-formed, otherwise a short diagnostic describing the first violation encountered
      */
     public static String validate(final String id) {
         if (id == null || id.isEmpty()) {

@@ -3,8 +3,7 @@ package org.synergyst.minutiae.boot;
 /**
  * Monotonic origin for boot-relative timing.
  *
- * <p>Captures a single {@link System#nanoTime()} baseline at construction and
- * exposes elapsed measurements relative to it. Immutable and thread-safe.
+ * <p>Captures a single {@link System#nanoTime()} baseline at construction and exposes elapsed measurements relative to it. Immutable and thread-safe.
  */
 public final class BootClock {
 

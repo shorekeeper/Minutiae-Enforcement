@@ -1,8 +1,5 @@
 /*
- * Minutiae panel — registry-style, restrained. A neutral dark surface, a
- * proportional shell font for structure, and a monospace font for data values.
- * No decorative iconography; the tree communicates through indentation, guide
- * lines, and disclosure triangles alone.
+ * Minutiae panel — registry-style, restrained. A neutral dark surface, a proportional shell font for structure, and a monospace font for data values. No decorative iconography; the tree communicates through indentation, guide lines, and disclosure triangles alone.
  */
 :root {
     --bg: #1e1e1e; --panel: #252526; --tree: #1b1b1c; --line: #333333;

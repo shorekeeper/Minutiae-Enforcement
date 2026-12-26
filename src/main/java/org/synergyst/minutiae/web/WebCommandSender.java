@@ -16,15 +16,9 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Synthetic command sender through which panel actions are attributed and
- * dispatched.
+ * Synthetic command sender through which panel actions are attributed and dispatched.
  *
- * <p>A panel action is executed through the identical resolver, executor, and
- * lift path as a manual command, so it undergoes the same validation and audit.
- * This sender supplies the attribution name of the web user and a permission
- * predicate derived from the user's role, and it captures any user-facing reply
- * the engine produces as plain text. It is never a live player; entity and
- * attachment operations are inert.
+ * <p>A panel action is executed through the identical resolver, executor, and lift path as a manual command, so it undergoes the same validation and audit. This sender supplies the attribution name of the web user and a permission predicate derived from the user's role, and it captures any user-facing reply the engine produces as plain text. It is never a live player; entity and attachment operations are inert.
  */
 public final class WebCommandSender implements CommandSender {
 

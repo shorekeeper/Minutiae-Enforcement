@@ -3,9 +3,7 @@ package org.synergyst.minutiae.boot;
 /**
  * Enumeration of ordered boot stages.
  *
- * <p>Each constant carries a stable ordinal-derived index and a short label
- * used in diagnostic output. The sequence defines the canonical order in which
- * subsystems are brought online.
+ * <p>Each constant carries a stable ordinal-derived index and a short label used in diagnostic output. The sequence defines the canonical order in which subsystems are brought online.
  */
 public enum BootStage {
 

@@ -10,61 +10,27 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Precomputed connected-component index over the account-signal graph, resolved
- * by a two-phase hard-link then soft-link procedure.
+ * Precomputed connected-component index over the account-signal graph, resolved by a two-phase hard-link then soft-link procedure.
  *
- * <p>Two accounts are related when they share at least one captured signal value.
- * Not all shared values carry equal weight: a value borne by few accounts is
- * strong evidence of a single operator, while a value borne by many arises by
- * chance. Resolving components by any-shared-value union conflates the two and
- * fuses unrelated accounts through a common proxy. This index separates the two
- * regimes.
+ * <p>Two accounts are related when they share at least one captured signal value. Not all shared values carry equal weight: a value borne by few accounts is strong evidence of a single operator, while a value borne by many arises by chance. Resolving components by any-shared-value union conflates the two and fuses unrelated accounts through a common proxy. This index separates the two regimes.
  *
  * <h2>Phase one: hard-link consolidation</h2>
  *
- * <p>For each shared value whose bearer count is at or below
- * {@link ClusterConfig#hardMaxBearers()} and whose signal type is hard-eligible,
- * all accounts bearing the value are unioned by weighted union-find with path
- * compression. The result is a partition of the accounts into super-nodes, each
- * a set of accounts joined by at least one hard link and therefore almost
- * certainly a single entity.
+ * <p>For each shared value whose bearer count is at or below {@link ClusterConfig#hardMaxBearers()} and whose signal type is hard-eligible, all accounts bearing the value are unioned by weighted union-find with path compression. The result is a partition of the accounts into super-nodes, each a set of accounts joined by at least one hard link and therefore almost certainly a single entity.
  *
  * <h2>Phase two: soft-link accumulation and merge</h2>
  *
- * <p>For each shared value classified as a soft link, its inverse-document-
- * frequency weight {@code w = log2(N / b)} in bits is accumulated onto the edge
- * between every pair of distinct super-nodes represented among its bearers, where
- * {@code N} is the corpus size and {@code b} the bearer count. Soft-link values
- * are bounded in bearer count by {@link ClusterConfig#softMaxBearers()}, so the
- * pairwise accumulation per value is bounded by that constant squared; values
- * above the bound are discarded before this phase. After accumulation, every edge
- * whose total weight reaches {@link ClusterConfig#softMergeBits()} triggers a
- * union of its two super-nodes on the same disjoint-set structure. Accumulation
- * completes before any soft merge is applied, so the super-node identities used
- * as edge endpoints are stable throughout accumulation.
+ * <p>For each shared value classified as a soft link, its inverse-document- frequency weight {@code w = log2(N / b)} in bits is accumulated onto the edge between every pair of distinct super-nodes represented among its bearers, where {@code N} is the corpus size and {@code b} the bearer count. Soft-link values are bounded in bearer count by {@link ClusterConfig#softMaxBearers()}, so the pairwise accumulation per value is bounded by that constant squared; values above the bound are discarded before this phase. After accumulation, every edge whose total weight reaches {@link ClusterConfig#softMergeBits()} triggers a union of its two super-nodes on the same disjoint-set structure. Accumulation completes before any soft merge is applied, so the super-node identities used as edge endpoints are stable throughout accumulation.
  *
  * <h2>Retention and enumeration</h2>
  *
- * <p>Only final components of two or more accounts are retained; a singleton
- * shares no informative value and forms no cluster of interest. Each retained
- * component is keyed by its representative, defined as the lexicographically
- * smallest member UUID, so that the key is stable across rebuilds and independent
- * of input order. Components are enumerated by descending member count with a
- * lexicographic tie-break on the representative.
+ * <p>Only final components of two or more accounts are retained; a singleton shares no informative value and forms no cluster of interest. Each retained component is keyed by its representative, defined as the lexicographically smallest member UUID, so that the key is stable across rebuilds and independent of input order. Components are enumerated by descending member count with a lexicographic tie-break on the representative.
  *
  * <h2>Representation and complexity</h2>
  *
- * <p>Account UUIDs are relabelled to dense integers on first sight. Disjoint-set
- * state is held in primitive parent and rank arrays. Per-run member deduplication
- * uses a generation-stamped integer array, giving amortised constant-time
- * membership without a hash set. Soft edges are accumulated in a map keyed by a
- * packed 64-bit pair of super-node roots. The whole construction is linear in the
- * number of input edges plus, per soft value, quadratic in the bounded soft
- * bearer count; it performs no allocation on the union or find paths.
+ * <p>Account UUIDs are relabelled to dense integers on first sight. Disjoint-set state is held in primitive parent and rank arrays. Per-run member deduplication uses a generation-stamped integer array, giving amortised constant-time membership without a hash set. Soft edges are accumulated in a map keyed by a packed 64-bit pair of super-node roots. The whole construction is linear in the number of input edges plus, per soft value, quadratic in the bounded soft bearer count; it performs no allocation on the union or find paths.
  *
- * <p>The index is immutable after construction and safe for concurrent read.
- * Construction requires the input edges to be ordered by {@code (type, value)} so
- * that the bearers of one value form a contiguous run.
+ * <p>The index is immutable after construction and safe for concurrent read. Construction requires the input edges to be ordered by {@code (type, value)} so that the bearers of one value form a contiguous run.
  */
 public final class ClusterIndex {
 
@@ -96,8 +62,7 @@ public final class ClusterIndex {
      */
     public static ClusterIndex build(final List<SignalLinkRow> links, final ClusterConfig config,
                                      final long totalAccounts, final long now) {
-        // Pass one: assign each distinct UUID a dense integer index. The dense
-        // labelling lets the disjoint-set structure use primitive arrays.
+        // Pass one: assign each distinct UUID a dense integer index. The dense labelling lets the disjoint-set structure use primitive arrays.
         final HashMap<String, Integer> index = new HashMap<>(Math.max(16, links.size()));
         final ArrayList<String> uuids = new ArrayList<>();
         for (final SignalLinkRow r : links) {
@@ -107,16 +72,14 @@ public final class ClusterIndex {
         }
         final int n = uuids.size();
 
-        // Disjoint-set state. parent[i] is the parent of node i; a root points to
-        // itself. rank[i] bounds the tree height for union-by-rank.
+        // Disjoint-set state. parent[i] is the parent of node i; a root points to itself. rank[i] bounds the tree height for union-by-rank.
         final int[] parent = new int[n];
         final byte[] rank = new byte[n];
         for (int i = 0; i < n; i++) {
             parent[i] = i;
         }
 
-        // Deduplication scratch: stamp[i] holds the generation in which node i was
-        // last added to the current run, avoiding a per-run hash set.
+        // Deduplication scratch: stamp[i] holds the generation in which node i was last added to the current run, avoiding a per-run hash set.
         final int[] stamp = new int[n];
         java.util.Arrays.fill(stamp, -1);
         int generation = 0;
@@ -124,9 +87,7 @@ public final class ClusterIndex {
         final double nAccounts = Math.max((double) totalAccounts, 2.0d);
         final int m = links.size();
 
-        // Reusable run buffer, grown once to the soft bound; a run exceeding the
-        // soft bound is discarded, so the buffer never needs to exceed it plus a
-        // small slack for detection.
+        // Reusable run buffer, grown once to the soft bound; a run exceeding the soft bound is discarded, so the buffer never needs to exceed it plus a small slack for detection.
         int[] runMembers = new int[Math.max(16, config.softMaxBearers() + 4)];
 
         // ---- Phase one: hard-link union ----------------------------------
@@ -204,8 +165,7 @@ public final class ClusterIndex {
             }
             i = j;
 
-            // A value is a soft link only when it is not a hard link and its
-            // bearer count lies within the retained soft band.
+            // A value is a soft link only when it is not a hard link and its bearer count lies within the retained soft band.
             final boolean hard = config.hardEligible()[type] && count <= config.hardMaxBearers();
             if (hard || overflow || count > config.softMaxBearers() || count < 2) {
                 continue;
@@ -321,8 +281,7 @@ public final class ClusterIndex {
     }
 
     private static long pairKey(final int a, final int b) {
-        // Order the endpoints so an edge has one canonical key regardless of the
-        // order in which its endpoints are presented.
+        // Order the endpoints so an edge has one canonical key regardless of the order in which its endpoints are presented.
         final int lo = Math.min(a, b);
         final int hi = Math.max(a, b);
         return ((long) lo << 32) | (hi & 0xFFFFFFFFL);

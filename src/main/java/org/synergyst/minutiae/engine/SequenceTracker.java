@@ -6,37 +6,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Partial-match tracker for ordered event sequences, keyed by an opaque
- * partition string.
+ * Partial-match tracker for ordered event sequences, keyed by an opaque partition string.
  *
- * <p>Each partition holds a single running partial match: the index of the next
- * expected step and the timestamp at which the current partial began. An
- * incoming event that matches the expected step and falls within the span of
- * the partial advances the match; reaching the final step fires the sequence
- * and resets the partition. A partial that has aged beyond the span is
- * discarded before matching, so a stale partial never fires. An event that does
- * not advance the expected step but matches the first step restarts the
- * partial.
+ * <p>Each partition holds a single running partial match: the index of the next expected step and the timestamp at which the current partial began. An incoming event that matches the expected step and falls within the span of the partial advances the match; reaching the final step fires the sequence and resets the partition. A partial that has aged beyond the span is discarded before matching, so a stale partial never fires. An event that does not advance the expected step but matches the first step restarts the partial.
  *
- * <p>Step matching is supplied by the caller through {@link StepMatcher}. A
- * matcher must not throw; a matcher that would fail must report a non-match.
- * The matcher is invoked while the partition monitor is held, so a matcher must
- * not acquire further locks.
+ * <p>Step matching is supplied by the caller through {@link StepMatcher}. A matcher must not throw; a matcher that would fail must report a non-match. The matcher is invoked while the partition monitor is held, so a matcher must not acquire further locks.
  *
- * <p>Partitions are held in a concurrent map and each progress record guards
- * its own state under its monitor. Advances arrive from the server main thread
- * and from the asynchronous chat thread concurrently; a sequence rule indexed
- * under two event kinds is advanced from both.
+ * <p>Partitions are held in a concurrent map and each progress record guards its own state under its monitor. Advances arrive from the server main thread and from the asynchronous chat thread concurrently; a sequence rule indexed under two event kinds is advanced from both.
  *
- * <p>{@link #advance} returns the observed transition alongside the firing
- * verdict, so the caller synchronises its own per-partition state without a
- * second, racy read of the step index.
+ * <p>{@link #advance} returns the observed transition alongside the firing verdict, so the caller synchronises its own per-partition state without a second, racy read of the step index.
  */
 public final class SequenceTracker {
 
     /**
-     * Predicate deciding whether an incoming event satisfies the step at a
-     * given index of the tracked sequence.
+     * Predicate deciding whether an incoming event satisfies the step at a given index of the tracked sequence.
      */
     @FunctionalInterface
     public interface StepMatcher {
@@ -78,7 +61,8 @@ public final class SequenceTracker {
         synchronized Transition advance(final int stepCount, final long withinMs,
                                         final EventFacts facts, final StepMatcher matcher,
                                         final long now) {
-            if (step > 0 && now - start > withinMs) {
+            // A step index at or past the step count belongs to an earlier, longer definition of the sequence under the same key; the partial is discarded rather than matched out of range.
+            if (step >= stepCount || (step > 0 && now - start > withinMs)) {
                 step = 0;
             }
             if (matcher.matches(step, facts)) {
@@ -143,6 +127,24 @@ public final class SequenceTracker {
         final Iterator<Map.Entry<String, Progress>> it = partitions.entrySet().iterator();
         while (it.hasNext()) {
             if (it.next().getValue().idle(horizon)) {
+                it.remove();
+                evicted++;
+            }
+        }
+        return evicted;
+    }
+
+    /**
+     * Evicts every partition whose key satisfies a predicate.
+     *
+     * @param dropped decides, per partition key, whether the partition is evicted
+     * @return the number of partitions evicted
+     */
+    public int evictWhere(final java.util.function.Predicate<String> dropped) {
+        int evicted = 0;
+        final Iterator<String> it = partitions.keySet().iterator();
+        while (it.hasNext()) {
+            if (dropped.test(it.next())) {
                 it.remove();
                 evicted++;
             }

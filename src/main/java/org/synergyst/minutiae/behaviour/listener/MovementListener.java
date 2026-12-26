@@ -16,20 +16,11 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Enforces the movement consequences of the rubberband and quarantine
- * constraints.
+ * Enforces the movement consequences of the rubberband and quarantine constraints.
  *
- * <p>This is the most frequently invoked listener; it is guarded aggressively.
- * It returns immediately when no behavioural state exists, when the moving
- * player has no state, and when the move did not cross a block boundary. Only
- * after those guards does it evaluate constraints. Rubberband reverts any move
- * whose horizontal-plus-vertical displacement exceeds the configured leash to
- * its origin. Quarantine confines the player within the anchor radius, pulling
- * an out-of-bounds move back to the anchor and issuing a rate-limited boundary
- * notice.
+ * <p>This is the most frequently invoked listener; it is guarded aggressively. It returns immediately when no behavioural state exists, when the moving player has no state, and when the move did not cross a block boundary. Only after those guards does it evaluate constraints. Rubberband reverts any move whose horizontal-plus-vertical displacement exceeds the configured leash to its origin. Quarantine confines the player within the anchor radius, pulling an out-of-bounds move back to the anchor and issuing a rate-limited boundary notice.
  *
- * <p>All work is main-thread and allocation-free on the common path; distance
- * comparisons use squared magnitudes to avoid square roots.
+ * <p>All work is main-thread and allocation-free on the common path; distance comparisons use squared magnitudes to avoid square roots.
  */
 public final class MovementListener implements Listener {
 

@@ -9,15 +9,9 @@ import static org.synergyst.minutiae.annotation.AnnotationSpec.Scope.INLINE_ONLY
 /**
  * Immutable catalogue of built-in annotations.
  *
- * <p>Specifications are held in an ordinal-indexed array for constant-time
- * resolution by set bit, and in a name map for constant-time resolution by
- * identifier. Ordinals are assigned densely in declaration order; the catalogue
- * size is capped at 64 so that any annotation set fits in a single {@code long}.
+ * <p>Specifications are held in an ordinal-indexed array for constant-time resolution by set bit, and in a name map for constant-time resolution by identifier. Ordinals are assigned densely in declaration order; the catalogue size is capped at 64 so that any annotation set fits in a single {@code long}.
  *
- * <p>Each entry declares its parameter hint and validator side by side: the
- * hint drives tab completion, the validator drives acceptance. Keeping the two
- * on one declaration line is deliberate, so a schema change cannot silently
- * leave a stale hint behind.
+ * <p>Each entry declares its parameter hint and validator side by side: the hint drives tab completion, the validator drives acceptance. Keeping the two on one declaration line is deliberate, so a schema change cannot silently leave a stale hint behind.
  *
  * <p>Permission nodes follow the convention {@code minutiae.annotation.<name>}.
  */
@@ -44,7 +38,6 @@ public final class AnnotationCatalog {
 
         // Behavioural annotations: participate in the relationship matrix.
         b.add("shadow", CONFIG_AND_INLINE, ParamHint.NONE, ParamSchemas.flag());
-        b.add("ip-lock", CONFIG_AND_INLINE, ParamHint.NONE, ParamSchemas.flag());
         b.add("silent", CONFIG_AND_INLINE, ParamHint.NONE, ParamSchemas.flag());
         b.add("evidence", CONFIG_AND_INLINE, ParamHint.EVIDENCE, ParamSchemas.evidence());
         b.add("notify", CONFIG_AND_INLINE, ParamHint.CHANNELS,
@@ -85,6 +78,10 @@ public final class AnnotationCatalog {
 
         // Procedural directives: post-issuance lifecycle of a sanction.
         b.add("note", INLINE_ONLY, ParamHint.TEXT, ParamSchemas.singlePositional("text"));
+
+        // Term-assignment directives: the stated ground for a duration outside the layout guideline, and a term appended to the one being served.
+        b.add("depart", INLINE_ONLY, ParamHint.TEXT, ParamSchemas.singlePositional("text"));
+        b.add("consecutive", CONFIG_AND_INLINE, ParamHint.NONE, ParamSchemas.flag());
         b.add("expunge", CONFIG_AND_INLINE, ParamHint.DURATION, ParamSchemas.duration());
         b.add("review", CONFIG_AND_INLINE, ParamHint.DURATION, ParamSchemas.duration());
         b.add("suspended", CONFIG_AND_INLINE, ParamHint.DURATION, ParamSchemas.duration());
@@ -133,8 +130,7 @@ public final class AnnotationCatalog {
     }
 
     /**
-     * Returns the ordinal-indexed specification array. The returned reference is
-     * the live internal array and must be treated as read-only.
+     * Returns the ordinal-indexed specification array. The returned reference is the live internal array and must be treated as read-only.
      *
      * @return the specification array
      */

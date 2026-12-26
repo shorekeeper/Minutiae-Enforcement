@@ -3,6 +3,7 @@ package org.synergyst.minutiae.engine;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.synergyst.minutiae.fingerprint.FingerprintService;
+import org.synergyst.minutiae.rank.RankCache;
 import org.synergyst.minutiae.storage.Storage;
 
 import java.util.Map;
@@ -13,17 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Non-blocking guard environment for live dispatch.
  *
- * <p>Guard getters are evaluated inline during event dispatch, which for
- * several event kinds runs on the server main thread. Every storage- and
- * service-backed getter therefore reads only from a bounded in-memory cache
- * and performs no I/O on the calling thread. A cache miss returns a neutral
- * value and schedules an off-thread fill guarded by a pending-key set, so that
- * a subsequent evaluation observes the resolved value while a burst of misses
- * on one key issues a single query. Entries carry a fixed time-to-live after
- * which the next access schedules a refresh, the stale value being served
- * meanwhile. An unresolved getter yields a neutral value that fails to satisfy
- * its containing comparison, consistent with the fail-safe posture of the
- * engine.
+ * <p>Guard getters are evaluated inline during event dispatch, which for several event kinds runs on the server main thread. Every storage- and service-backed getter therefore reads only from a bounded in-memory cache and performs no I/O on the calling thread. A cache miss returns a neutral value and schedules an off-thread fill guarded by a pending-key set, so that a subsequent evaluation observes the resolved value while a burst of misses on one key issues a single query. Entries carry a fixed time-to-live after which the next access schedules a refresh, the stale value being served meanwhile. An unresolved getter yields a neutral value that fails to satisfy its containing comparison, consistent with the fail-safe posture of the engine.
  */
 public final class LiveGuardEnvironment implements GuardEnvironment {
 
@@ -35,18 +26,29 @@ public final class LiveGuardEnvironment implements GuardEnvironment {
     private final Storage storage;
     private final FingerprintService fingerprint;
     private final JavaPlugin plugin;
+    private final RankCache staff;
 
     private final Map<String, Entry> precedentCache = new ConcurrentHashMap<>(256);
     private final Set<String> precedentPending = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Entry> scoreCache = new ConcurrentHashMap<>(256);
     private final Set<UUID> scorePending = ConcurrentHashMap.newKeySet();
 
+    /**
+     * Creates the environment.
+     *
+     * @param storage     persistence backend, for precedent counts
+     * @param fingerprint fingerprint service, for evasion scores
+     * @param plugin      owning plugin, for the online-player set
+     * @param staff       last known ranks, for the staff test
+     */
     public LiveGuardEnvironment(final Storage storage,
                                 final FingerprintService fingerprint,
-                                final JavaPlugin plugin) {
+                                final JavaPlugin plugin,
+                                final RankCache staff) {
         this.storage = storage;
         this.fingerprint = fingerprint;
         this.plugin = plugin;
+        this.staff = staff;
     }
 
     @Override
@@ -82,6 +84,12 @@ public final class LiveGuardEnvironment implements GuardEnvironment {
     }
 
     @Override
+    public boolean isStaff(final UUID subject) {
+        // The rank cache is an in-memory map, so the read is safe on the event thread and needs no fill.
+        return staff.isStaff(subject);
+    }
+
+    @Override
     public long now() {
         return System.currentTimeMillis();
     }
@@ -102,9 +110,7 @@ public final class LiveGuardEnvironment implements GuardEnvironment {
         if (!scorePending.add(subject)) {
             return;
         }
-        // Resolve the player on the calling thread, as the scoring probe reads
-        // the live player's address and name; storage access within scorePlayer
-        // is itself asynchronous.
+        // Resolve the player on the calling thread, as the scoring probe reads the live player's address and name; storage access within scorePlayer is itself asynchronous.
         final Player player = plugin.getServer().getPlayer(subject);
         if (player == null) {
             scoreCache.put(subject, new Entry(0.0d, now + TTL_MS));

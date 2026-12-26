@@ -7,9 +7,7 @@ import java.util.List;
 /**
  * Collecting {@link DiagnosticSink}.
  *
- * <p>Diagnostics are retained in report order. The error flag is monotonic:
- * once an error is reported the collection can never again claim success.
- * The instance is single-threaded and single-use per compilation.
+ * <p>Diagnostics are retained in report order. The error flag is monotonic: once an error is reported the collection can never again claim success. The instance is single-threaded and single-use per compilation.
  */
 public final class Diagnostics implements DiagnosticSink {
 

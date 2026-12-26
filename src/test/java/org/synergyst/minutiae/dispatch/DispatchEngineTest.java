@@ -7,10 +7,7 @@ import org.synergyst.minutiae.engine.WindowTracker;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Exercises the gating primitives the dispatch engine composes. The engine
- * itself is wired against the executor graph and is verified through the
- * simulation command; its per-automaton throttle and recurrence window are
- * unit-tested here in isolation.
+ * Exercises the gating primitives the dispatch engine composes. The engine itself is wired against the executor graph and is verified through the simulation command; its per-automaton throttle and recurrence window are unit-tested here in isolation.
  */
 final class DispatchEngineTest {
 

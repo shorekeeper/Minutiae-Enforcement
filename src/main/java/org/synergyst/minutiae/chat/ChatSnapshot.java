@@ -3,9 +3,7 @@ package org.synergyst.minutiae.chat;
 /**
  * Immutable, chronological snapshot of a player's retained chat lines.
  *
- * <p>The two arrays are parallel: element {@code i} of each describes one line.
- * This layout maps directly onto a batched persistence insert and onto CSV
- * rendering without intermediate object allocation.
+ * <p>The two arrays are parallel: element {@code i} of each describes one line. This layout maps directly onto a batched persistence insert and onto CSV rendering without intermediate object allocation.
  *
  * @param stamps line timestamps in epoch milliseconds, ascending
  * @param bodies line bodies, parallel to {@code stamps}

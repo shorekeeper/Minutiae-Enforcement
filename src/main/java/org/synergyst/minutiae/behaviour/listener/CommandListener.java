@@ -16,14 +16,9 @@ import java.util.Locale;
 /**
  * Suppresses configured commands for muted players.
  *
- * <p>The leading command token, stripped of its slash and lowercased, is tested
- * against the configured blocked-command set. A match while muted cancels the
- * command and informs the player. Shadowed players are intentionally not
- * restricted here, since their chat is handled by covert redirection rather than
- * blocking; command output visibility for shadowed players is out of scope.
+ * <p>The leading command token, stripped of its slash and lowercased, is tested against the configured blocked-command set. A match while muted cancels the command and informs the player. Shadowed players are intentionally not restricted here, since their chat is handled by covert redirection rather than blocking; command output visibility for shadowed players is out of scope.
  *
- * <p>The handler runs on the main thread and performs only in-memory lookups
- * behind the emptiness guard.
+ * <p>The handler runs on the main thread and performs only in-memory lookups behind the emptiness guard.
  */
 public final class CommandListener implements Listener {
 

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 200" width="100%" height="200" role="img" aria-labelledby="title description">
+  <title id="title">Minutiae Enforcement</title>
+  <desc id="description">Moderation plugin for Paper that treats a sanction as a recorded legal act</desc>
+
+  <rect x="0.5" y="0.5" width="919" height="199" fill="#101114" stroke="#2A2C31" stroke-width="1"/>
+
+  <g transform="translate(12 0) scale(1.25)">
+    <g fill="#EDEBE6">
+      <rect x="16" y="48" width="12" height="64"/>
+      <rect x="66" y="48" width="12" height="64"/>
+      <polygon points="16,48 29,48 53.5,112 40.5,112"/>
+      <polygon points="78,48 65,48 40.5,112 53.5,112"/>
+      <rect x="88" y="48" width="12" height="64"/>
+      <rect x="88" y="48" width="36" height="12"/>
+      <rect x="88" y="74" width="30" height="12"/>
+      <rect x="88" y="100" width="36" height="12"/>
+    </g>
+    <rect x="132" y="100" width="12" height="12" fill="#E04A35"/>
+  </g>
+
+  <line x1="216" y1="28" x2="216" y2="172" stroke="#E04A35" stroke-width="1.5"/>
+
+  <g font-family="'Segoe UI', Inter, Arial, sans-serif">
+    <text x="240" y="76" font-size="46" font-weight="650" letter-spacing="-0.5" fill="#EDEBE6">Minutiae Enforcement</text>
+    <text x="242" y="104" font-size="16" font-weight="400" fill="#8A8C93">Moderation plugin for Paper that treats a sanction as a recorded legal act</text>
+  </g>
+
+  <line x1="242" y1="124" x2="888" y2="124" stroke="#2A2C31" stroke-width="1"/>
+
+  <g font-family="'Segoe UI', Inter, Arial, sans-serif" font-size="9" letter-spacing="1.5" fill="#6B6E76">
+    <text x="242" y="144">CASE</text>
+    <text x="352" y="144">RULE</text>
+    <text x="462" y="144">MEASURE</text>
+    <text x="602" y="144">TERM</text>
+    <text x="712" y="144">STATE</text>
+  </g>
+  <g font-family="'Cascadia Code', Consolas, monospace" font-size="13" fill="#C9C7C2">
+    <text x="242" y="162">0042</text>
+    <text x="352" y="162">P.3.2</text>
+    <text x="462" y="162">SUSPENSION</text>
+    <text x="602" y="162">7d</text>
+    <text x="712" y="162">ACTIVE</text>
+  </g>
+</svg>

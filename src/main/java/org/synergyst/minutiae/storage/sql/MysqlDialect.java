@@ -16,21 +16,11 @@ import java.util.SequencedMap;
 /**
  * MySQL dialect, compatible with MySQL and MariaDB.
  *
- * <p>Tables are created with the InnoDB engine and a four-byte Unicode
- * character set, whose default collation is accent-insensitive and
- * case-insensitive; case-insensitive comparison therefore requires no operand
- * decoration. Unbounded text is not indexable and admits no default value, so
- * bounded text columns render as a length-limited character type.
+ * <p>Tables are created with the InnoDB engine and a four-byte Unicode character set, whose default collation is accent-insensitive and case-insensitive; case-insensitive comparison therefore requires no operand decoration. Unbounded text is not indexable and admits no default value, so bounded text columns render as a length-limited character type.
  *
- * <p>Data definition commits implicitly, so the migration runner cannot roll a
- * failed migration back. Idempotency of every schema operation compensates: a
- * migration that fails partway is safely re-executed on the next boot, since its
- * version marker was not advanced.
+ * <p>Data definition commits implicitly, so the migration runner cannot roll a failed migration back. Idempotency of every schema operation compensates: a migration that fails partway is safely re-executed on the next boot, since its version marker was not advanced.
  *
- * <p>The conflict clause resolves against every unique key of the table rather
- * than a named one, so the key columns supplied by the caller are not rendered.
- * Every conflict-resolving statement of the storage layer targets a table whose
- * only unique key is its primary key, so the two forms coincide.
+ * <p>The conflict clause resolves against every unique key of the table rather than a named one, so the key columns supplied by the caller are not rendered. Every conflict-resolving statement of the storage layer targets a table whose only unique key is its primary key, so the two forms coincide.
  */
 public final class MysqlDialect implements SqlDialect {
 
@@ -128,8 +118,7 @@ public final class MysqlDialect implements SqlDialect {
         }
         sb.append(')');
         if (updates.isEmpty()) {
-            // A no-op assignment against the first key column keeps the
-            // statement well-formed while discarding the conflicting row.
+            // A no-op assignment against the first key column keeps the statement well-formed while discarding the conflicting row.
             return sb.append(" ON DUPLICATE KEY UPDATE ").append(keyColumns.get(0))
                     .append(" = ").append(keyColumns.get(0)).toString();
         }

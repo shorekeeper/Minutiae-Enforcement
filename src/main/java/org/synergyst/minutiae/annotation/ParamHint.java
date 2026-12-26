@@ -3,16 +3,9 @@ package org.synergyst.minutiae.annotation;
 /**
  * Advisory classification of an annotation's parameter for tab completion.
  *
- * <p>The hint drives suggestion rendering only; the authoritative parameter
- * contract remains the {@link ParamValidator} attached to the same
- * {@link AnnotationSpec}. The two are declared side by side in
- * {@link AnnotationCatalog} precisely so that a schema change and its hint are
- * reviewed as one line. A hint that disagrees with its validator produces
- * misleading suggestions but never an incorrect acceptance or rejection.
+ * <p>The hint drives suggestion rendering only; the authoritative parameter contract remains the {@link ParamValidator} attached to the same {@link AnnotationSpec}. The two are declared side by side in {@link AnnotationCatalog} precisely so that a schema change and its hint are reviewed as one line. A hint that disagrees with its validator produces misleading suggestions but never an incorrect acceptance or rejection.
  *
- * <p>The set is closed and carries no per-constant data; hints that suggest
- * from a dynamic set (channels, rules, recent identifiers) are resolved by the
- * completer against its injected sources.
+ * <p>The set is closed and carries no per-constant data; hints that suggest from a dynamic set (channels, rules, recent identifiers) are resolved by the completer against its injected sources.
  */
 public enum ParamHint {
 

@@ -17,11 +17,7 @@ import java.util.UUID;
 /**
  * Voids world interactions for concealed players.
  *
- * <p>A player who is ghosted or shadowed cannot break or place blocks, interact
- * with blocks or entities, or deal entity damage. Cancellation is silent for
- * both constraints: a ghost is a staff observation tool, and a shadow must not
- * reveal itself. Each handler is guarded by the store-emptiness check and a
- * single concealment lookup.
+ * <p>A player who is ghosted or shadowed cannot break or place blocks, interact with blocks or entities, or deal entity damage. Cancellation is silent for both constraints: a ghost is a staff observation tool, and a shadow must not reveal itself. Each handler is guarded by the store-emptiness check and a single concealment lookup.
  *
  * <p>All handlers run on the main thread and touch only in-memory state.
  */

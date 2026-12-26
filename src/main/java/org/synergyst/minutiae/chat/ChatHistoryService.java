@@ -20,27 +20,13 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Captures, bounds, and persists per-player chat transcripts.
  *
- * <p>The service maintains one fixed-capacity {@link ChatRing} per player in a
- * concurrent map. Chat lines are recorded on the asynchronous chat thread at
- * monitor priority; the message component is serialised to plain text, stripped
- * of control and section-sign characters, and truncated to a configured maximum
- * before storage. Nothing recorded is ever interpreted as markup, format code,
- * or template, and no line is logged through a parameterised logger, so the
- * capture path cannot be turned into a formatting or injection vector, and the
- * ring bounds preclude a memory-exhaustion vector from sustained chat.
+ * <p>The service maintains one fixed-capacity {@link ChatRing} per player in a concurrent map. Chat lines are recorded on the asynchronous chat thread at monitor priority; the message component is serialised to plain text, stripped of control and section-sign characters, and truncated to a configured maximum before storage. Nothing recorded is ever interpreted as markup, format code, or template, and no line is logged through a parameterised logger, so the capture path cannot be turned into a formatting or injection vector, and the ring bounds preclude a memory-exhaustion vector from sustained chat.
  *
- * <p>A snapshot of a player's ring is taken by the sanction executor when a
- * sanction requests one, then persisted asynchronously against the generated
- * sanction identifier. Persistence writes plain-text rows; CSV rendering for
- * display is performed on read.
+ * <p>A snapshot of a player's ring is taken by the sanction executor when a sanction requests one, then persisted asynchronously against the generated sanction identifier. Persistence writes plain-text rows; CSV rendering for display is performed on read.
  *
- * <p>Idle rings are reclaimed two ways: on player disconnect the ring's
- * last-activity time is stamped, and an amortised sweep triggered from within
- * {@link #record} evicts rings for departed players past the retention grace and
- * enforces the global tracked-player bound. No external scheduler is required.
+ * <p>Idle rings are reclaimed two ways: on player disconnect the ring's last-activity time is stamped, and an amortised sweep triggered from within {@link #record} evicts rings for departed players past the retention grace and enforces the global tracked-player bound. No external scheduler is required.
  *
- * <p>The backing map is concurrent; per-ring state is confined under a per-ring
- * monitor so a single chat-thread writer never races the dispatch-thread reader.
+ * <p>The backing map is concurrent; per-ring state is confined under a per-ring monitor so a single chat-thread writer never races the dispatch-thread reader.
  */
 public final class ChatHistoryService implements LifecycleComponent, Listener {
 
@@ -83,8 +69,7 @@ public final class ChatHistoryService implements LifecycleComponent, Listener {
     /**
      * Records a chat line into the speaker's ring.
      *
-     * <p>Runs at monitor priority and does not cancel the event. A message that
-     * sanitises to an empty string is discarded.
+     * <p>Runs at monitor priority and does not cancel the event. A message that sanitises to an empty string is discarded.
      *
      * @param event the chat event
      */
@@ -117,7 +102,7 @@ public final class ChatHistoryService implements LifecycleComponent, Listener {
         final ChatRing ring = rings.get(event.getPlayer().getUniqueId());
         if (ring != null) {
             synchronized (ring) {
-                ring.record(System.currentTimeMillis(), ""); // touch without content
+                ring.touch(System.currentTimeMillis());
             }
         }
     }
@@ -126,8 +111,7 @@ public final class ChatHistoryService implements LifecycleComponent, Listener {
      * Takes a chronological snapshot of a player's current ring.
      *
      * @param subject the subject account, possibly null
-     * @return the snapshot; {@link ChatSnapshot#EMPTY} when disabled, unknown, or
-     *         empty
+     * @return the snapshot; {@link ChatSnapshot#EMPTY} when disabled, unknown, or empty
      */
     public ChatSnapshot snapshot(final UUID subject) {
         if (!config.enabled() || subject == null) {
@@ -146,8 +130,7 @@ public final class ChatHistoryService implements LifecycleComponent, Listener {
      * Reports whether a snapshot should be taken for a sanction.
      *
      * @param annotationPresent whether the {@code transcript} annotation is set
-     * @param blocksOrBehaviour whether the sanction blocks connection or applies
-     *                          a behavioural constraint
+     * @param blocksOrBehaviour whether the sanction blocks connection or applies a behavioural constraint
      * @return {@code true} when a snapshot should be captured
      */
     public boolean shouldCapture(final boolean annotationPresent, final boolean blocksOrBehaviour) {
@@ -165,8 +148,7 @@ public final class ChatHistoryService implements LifecycleComponent, Listener {
      *
      * @param banId    the generated sanction identifier
      * @param snapshot the snapshot to persist
-     * @return a stage completing when persistence finishes; a completed stage
-     *         when the snapshot is empty
+     * @return a stage completing when persistence finishes; a completed stage when the snapshot is empty
      */
     public CompletableFuture<Void> persist(final long banId, final ChatSnapshot snapshot) {
         if (snapshot.isEmpty()) {

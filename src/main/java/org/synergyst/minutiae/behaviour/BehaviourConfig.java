@@ -10,10 +10,7 @@ import java.util.Set;
 /**
  * Immutable behavioural subsystem configuration.
  *
- * <p>Blocked mute commands are normalised to lowercase and held in a set for
- * constant-time membership tests on the command hot path. The quarantine world
- * is stored by name and resolved at runtime by {@link BehaviourEffects}, since
- * worlds are not guaranteed loaded when configuration is materialised.
+ * <p>Blocked mute commands are normalised to lowercase and held in a set for constant-time membership tests on the command hot path. The quarantine world is stored by name and resolved at runtime by {@link BehaviourEffects}, since worlds are not guaranteed loaded when configuration is materialised.
  *
  * @param quarantineWorld anchor world name
  * @param quarantineX     anchor X coordinate
@@ -32,8 +29,7 @@ public record BehaviourConfig(String quarantineWorld,
                               double rubberbandLeash) {
 
     /**
-     * Materialises configuration from a section, applying defaults for absent
-     * values.
+     * Materialises configuration from a section, applying defaults for absent values.
      *
      * @param section the {@code behaviour} section, or null for all-defaults
      * @return an immutable configuration snapshot

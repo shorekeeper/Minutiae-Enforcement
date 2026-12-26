@@ -10,23 +10,17 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Immutable notification configuration: the set of defined channels and the
- * default channel selection.
+ * Immutable notification configuration: the set of defined channels and the default channel selection.
  *
- * <p>Channels are held in a name-keyed map with lowercased keys for
- * case-insensitive lookup. A channel with an unknown type, a STAFF channel
- * without a permission, or a WEBHOOK channel without a URL is reported and
- * omitted rather than aborting the load.
+ * <p>Channels are held in a name-keyed map with lowercased keys for case-insensitive lookup. A channel with an unknown type, a STAFF channel without a permission, or a WEBHOOK channel without a URL is reported and omitted rather than aborting the load.
  *
  * @param channels        defined channels by lowercased name
- * @param defaultChannels channel names used when a caller requests notification
- *                        without naming channels
+ * @param defaultChannels channel names used when a caller requests notification without naming channels
  */
 public record NotifyConfig(Map<String, NotifyChannel> channels, List<String> defaultChannels) {
 
     /**
-     * Materialises configuration from a section, applying empty defaults when
-     * the section is absent.
+     * Materialises configuration from a section, applying empty defaults when the section is absent.
      *
      * @param section the {@code notify} section, or null
      * @param log     diagnostic logger

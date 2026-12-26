@@ -1,7 +1,6 @@
-// Reference unit exercising the language surface. Copy into the alam
-// directory of the plugin data folder to arm; libraries belong in a
-// subdirectory and are reached through import.
+// Reference unit exercising the language surface. Copy into the alam directory of the plugin data folder to arm; libraries belong in a subdirectory and are reached through import.
 
+// A template body is typed against the base event, so it reads only e.subject and e.subject_name. Fields of a concrete event, such as e.length, are available in rule guards and in verdicts written inline in a rule.
 const Int FLOOD_LENGTH = 120;
 
 template<Measure M, Duration D>
@@ -10,22 +9,23 @@ where {
 }
 verdict ladder = (e) -> Sanction {
     .target      = e.subject,
+    .layout      = "",
     .cite        = { P.2.1 },
     .measure     = M,
     .duration    = Duration::Fixed(D),
     .escalation  = Escalation::None,
     .annotations = {
         Annotation::Notify("staff"),
-        Annotation::Reason(concat("chat flood, length ", text(e.length))),
+        Annotation::Reason(concat("chat flood, sanctioned for ", text(D))),
     },
     .attribution = Attribution::System,
     .dry_run     = DryRun::InheritSafety,
 };
 
-// A duration in the range collapses to the primary body with D as written;
-// anything longer is a permanent custody irrespective of D.
+// A duration in the range collapses to the primary body with D as written; anything longer is a permanent custody irrespective of D.
 template<> verdict ladder<Measure::CUSTODY, _> = (e) -> Sanction {
     .target      = e.subject,
+    .layout      = "",
     .cite        = { P.2.1 },
     .measure     = Measure::CUSTODY,
     .duration    = Duration::Permanent,
@@ -35,7 +35,7 @@ template<> verdict ladder<Measure::CUSTODY, _> = (e) -> Sanction {
     .dry_run     = DryRun::InheritSafety,
 };
 
-rule<Chat> mute_flood {
+rule<Chat> mute_flood exclusive {
     condition {
         trigger = Trigger::Repeated {
             .count    = 5,
@@ -53,5 +53,6 @@ rule<Chat> mute_flood {
 }
 
 automaton chat_watch {
+    priority 10;
     use mute_flood;
 }

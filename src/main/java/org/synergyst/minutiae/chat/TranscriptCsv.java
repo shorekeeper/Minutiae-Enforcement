@@ -10,11 +10,7 @@ import java.util.List;
 /**
  * Renders a persisted chat transcript to RFC 4180 comma-separated values.
  *
- * <p>The output carries a header row followed by one row per line, with columns
- * {@code seq}, {@code epoch_ms}, {@code iso}, and {@code message}. Each field is
- * quoted when it contains a comma, quote, or newline, and embedded quotes are
- * doubled. Fields are never interpreted as formulae or markup; the renderer is a
- * pure function of its input and performs a single linear pass per field.
+ * <p>The output carries a header row followed by one row per line, with columns {@code seq}, {@code epoch_ms}, {@code iso}, and {@code message}. Each field is quoted when it contains a comma, quote, or newline, and embedded quotes are doubled. Fields are never interpreted as formulae or markup; the renderer is a pure function of its input and performs a single linear pass per field.
  */
 public final class TranscriptCsv {
 

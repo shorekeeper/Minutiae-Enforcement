@@ -5,9 +5,7 @@ import java.util.List;
 /**
  * A single forward-only schema revision.
  *
- * <p>Operations are declarative and idempotent, so a revision that fails partway
- * on a backend without transactional data definition is safely re-executed on
- * the next boot.
+ * <p>Operations are declarative and idempotent, so a revision that fails partway on a backend without transactional data definition is safely re-executed on the next boot.
  *
  * @param version     strictly increasing revision number, starting at 1
  * @param description short human-readable summary for diagnostics

@@ -6,12 +6,7 @@ import java.util.Map;
 /**
  * A chained evaluation environment.
  *
- * <p>The root frame holds global bindings and grows monotonically as
- * declarations evaluate; child frames are created per closure application and
- * per template instantiation and are immutable after construction. Under the
- * declaration-before-use discipline, every name a closure captures is bound
- * in its chain before the closure is created, so later growth of the root is
- * invisible to correctness.
+ * <p>The root frame holds global bindings and grows monotonically as declarations evaluate; child frames are created per closure application and per template instantiation and are immutable after construction. Under the declaration-before-use discipline, every name a closure captures is bound in its chain before the closure is created, so later growth of the root is invisible to correctness.
  */
 public final class Env {
 

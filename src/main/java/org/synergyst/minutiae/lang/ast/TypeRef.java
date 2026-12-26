@@ -5,9 +5,7 @@ import java.util.List;
 /**
  * A syntactic type reference.
  *
- * <p>A reference is a named head with optional type arguments, or an array of
- * an element reference. Resolution against the type environment is performed
- * by elaboration; at this level a reference carries surface structure only.
+ * <p>A reference is a named head with optional type arguments, or an array of an element reference. Resolution against the type environment is performed by elaboration; at this level a reference carries surface structure only.
  */
 public sealed interface TypeRef permits TypeRef.Named, TypeRef.ArrayOf {
 

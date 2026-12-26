@@ -14,30 +14,13 @@ import java.util.concurrent.TimeoutException;
 /**
  * Derives fingerprint signals from raw connection and session data.
  *
- * <p>The collector is stateless and side-effect free. It produces two shapes:
- * a {@link ProbeArrays} for the data available at login time, and a
- * {@link CaptureArrays} for the richer data accumulated over a session. Signals
- * whose source data is absent are omitted rather than represented by a
- * placeholder, so that a missing setting contributes nothing to scoring.
+ * <p>The collector is stateless and side-effect free. It produces two shapes: a {@link ProbeArrays} for the data available at login time, and a {@link CaptureArrays} for the richer data accumulated over a session. Signals whose source data is absent are omitted rather than represented by a placeholder, so that a missing setting contributes nothing to scoring.
  *
- * <p>Two families of derivation are supplied. The address-and-name family
- * derives the full address, its network prefix, and a digit-normalised name
- * pattern, and is available before the client has fully connected. The extended
- * family adds a provider or autonomous-system label and a reverse-DNS host
- * pattern derived from the address through a {@link NetworkClassifier}, together
- * with the client locale, brand, protocol version, render distance, skin-part
- * bitmask, and main hand accumulated over the session.
+ * <p>Two families of derivation are supplied. The address-and-name family derives the full address, its network prefix, and a digit-normalised name pattern, and is available before the client has fully connected. The extended family adds a provider or autonomous-system label and a reverse-DNS host pattern derived from the address through a {@link NetworkClassifier}, together with the client locale, brand, protocol version, render distance, skin-part bitmask, and main hand accumulated over the session.
  *
- * <p>Reverse-DNS resolution performs a blocking name lookup and is executed only
- * on the asynchronous pre-login thread and the asynchronous storage scheduler;
- * it is never invoked on the server main thread. When reverse DNS is disabled or
- * yields no PTR record, the corresponding signal is omitted.
+ * <p>Reverse-DNS resolution performs a blocking name lookup and is executed only on the asynchronous pre-login thread and the asynchronous storage scheduler; it is never invoked on the server main thread. When reverse DNS is disabled or yields no PTR record, the corresponding signal is omitted.
  *
- * <p>Name-derived and host-derived patterns replace each decimal digit with a
- * hash. For a player name this clusters names differing only in a numeric
- * suffix, a common alt-account trait. For a reverse-DNS host this collapses the
- * address-encoded portion of a provider hostname, clustering hosts of the same
- * provider while discarding the address-specific component.
+ * <p>Name-derived and host-derived patterns replace each decimal digit with a hash. For a player name this clusters names differing only in a numeric suffix, a common alt-account trait. For a reverse-DNS host this collapses the address-encoded portion of a provider hostname, clustering hosts of the same provider while discarding the address-specific component.
  */
 public final class SignalCollector {
 
@@ -49,8 +32,7 @@ public final class SignalCollector {
     // ----------------------------------------------------------------------
 
     /**
-     * Builds a login-time probe from the address and name available before the
-     * player has fully connected.
+     * Builds a login-time probe from the address and name available before the player has fully connected.
      *
      * @param address remote address of the connection
      * @param name    connecting player name
@@ -66,8 +48,7 @@ public final class SignalCollector {
     }
 
     /**
-     * Builds a capture from an accumulated session, applying the supplied
-     * weights, over the address-and-name family only.
+     * Builds a capture from an accumulated session, applying the supplied weights, over the address-and-name family only.
      *
      * @param session the session to capture from
      * @param weights weights indexed by {@link SignalType#code()}
@@ -82,8 +63,7 @@ public final class SignalCollector {
     // ----------------------------------------------------------------------
 
     /**
-     * Builds a login-time probe from the address and name, extended with the
-     * network classification and, optionally, the reverse-DNS host pattern.
+     * Builds a login-time probe from the address and name, extended with the network classification and, optionally, the reverse-DNS host pattern.
      *
      * @param address     remote address of the connection
      * @param name        connecting player name
@@ -111,12 +91,9 @@ public final class SignalCollector {
     }
 
     /**
-     * Builds a capture from an accumulated session over the full signal family,
-     * applying the supplied weights.
+     * Builds a capture from an accumulated session over the full signal family, applying the supplied weights.
      *
-     * <p>Every available signal is captured; a signal whose source value is
-     * absent, blank, or at its integer sentinel is skipped. The weight for each
-     * captured signal is taken from the weights array by the signal type's code.
+     * <p>Every available signal is captured; a signal whose source value is absent, blank, or at its integer sentinel is skipped. The weight for each captured signal is taken from the weights array by the signal type's code.
      *
      * @param session     the session to capture from
      * @param weights     weights indexed by {@link SignalType#code()}
@@ -183,8 +160,7 @@ public final class SignalCollector {
     }
 
     /**
-     * Derives the network prefix of a remote address: the /24 prefix for IPv4
-     * addresses and the /64 prefix for IPv6 addresses.
+     * Derives the network prefix of a remote address: the /24 prefix for IPv4 addresses and the /64 prefix for IPv6 addresses.
      *
      * @param address the address
      * @return the prefix string, or null when the address is null
@@ -211,8 +187,7 @@ public final class SignalCollector {
     }
 
     /**
-     * Derives a digit-normalised pattern from a player name by replacing each
-     * decimal digit with a hash.
+     * Derives a digit-normalised pattern from a player name by replacing each decimal digit with a hash.
      *
      * @param name the player name
      * @return the pattern, or null when the name is null or empty
@@ -232,14 +207,10 @@ public final class SignalCollector {
     }
 
     /**
-     * Derives a lowercase, digit-normalised pattern from the reverse-DNS host of
-     * an address, bounding the underlying lookup by a deadline and by pool
-     * capacity. Callers must invoke this only off the server main thread.
+     * Derives a lowercase, digit-normalised pattern from the reverse-DNS host of an address, bounding the underlying lookup by a deadline and by pool capacity. Callers must invoke this only off the server main thread.
      *
      * @param address the address
-     * @return the host pattern, or null when the address is null, no PTR record
-     *         resolves, the lookup exceeds its deadline, or the resolver pool is
-     *         saturated
+     * @return the host pattern, or null when the address is null, no PTR record resolves, the lookup exceeds its deadline, or the resolver pool is saturated
      */
     public static String rdnsPattern(final InetAddress address) {
         if (address == null) {
@@ -249,8 +220,7 @@ public final class SignalCollector {
         if (canonical == null || canonical.isEmpty()) {
             return null;
         }
-        // A resolver that finds no PTR record returns the textual address; that
-        // carries no host structure and is treated as absent.
+        // A resolver that finds no PTR record returns the textual address; that carries no host structure and is treated as absent.
         if (canonical.equalsIgnoreCase(address.getHostAddress())) {
             return null;
         }
@@ -288,10 +258,7 @@ public final class SignalCollector {
     // ----------------------------------------------------------------------
 
     /**
-     * Reverse-DNS resolution runs a blocking, non-interruptible native lookup.
-     * It is confined to a capacity-bounded pool that rejects work once saturated,
-     * so a flood of addresses lacking a PTR record cannot exhaust threads, and a
-     * synchronous handoff queue ensures rejection rather than unbounded queueing.
+     * Reverse-DNS resolution runs a blocking, non-interruptible native lookup. It is confined to a capacity-bounded pool that rejects work once saturated, so a flood of addresses lacking a PTR record cannot exhaust threads, and a synchronous handoff queue ensures rejection rather than unbounded queueing.
      */
     private static final ThreadPoolExecutor RDNS_POOL = new ThreadPoolExecutor(
             0, 16, 30L, TimeUnit.SECONDS, new SynchronousQueue<>(),

@@ -11,18 +11,9 @@ import java.util.List;
 /**
  * Authoritative annotation model: catalogue plus relationship matrix.
  *
- * <p>On boot the built-in catalogue is instantiated and the relationship matrix
- * is compiled from the {@code annotations} configuration section. The registry
- * exposes name resolution, mask construction, and the validation predicates used
- * to accept or reject annotation tokens in both configuration and command
- * contexts.
+ * <p>On boot the built-in catalogue is instantiated and the relationship matrix is compiled from the {@code annotations} configuration section. The registry exposes name resolution, mask construction, and the validation predicates used to accept or reject annotation tokens in both configuration and command contexts.
  *
- * <p>Validation is layered. {@link #validateKnownAndParams(RawAnnotation)}
- * checks that an annotation exists and that its parameters satisfy its schema.
- * {@link #validateForConfig(RawAnnotation)} additionally rejects inline-only
- * annotations and negation, which are not meaningful in static configuration.
- * Permission and cross-annotation relationship checks are performed by the
- * resolver against a sender and a complete set.
+ * <p>Validation is layered. {@link #validateKnownAndParams(RawAnnotation)} checks that an annotation exists and that its parameters satisfy its schema. {@link #validateForConfig(RawAnnotation)} additionally rejects inline-only annotations and negation, which are not meaningful in static configuration. Permission and cross-annotation relationship checks are performed by the resolver against a sender and a complete set.
  *
  * <p>After boot the registry is immutable and safe for concurrent access.
  */
@@ -60,8 +51,7 @@ public final class AnnotationRegistry implements LifecycleComponent, Reloadable 
 
     @Override
     public void reload() {
-        // The catalogue is code-defined and stable across reloads; only the
-        // relationship matrix, sourced from configuration, is rebuilt.
+        // The catalogue is code-defined and stable across reloads; only the relationship matrix, sourced from configuration, is rebuilt.
         this.matrix = AnnotationMatrix.build(catalog, sectionSupplier.get(), log);
         log.info("annotations", "matrix recompiled");
     }
@@ -119,8 +109,7 @@ public final class AnnotationRegistry implements LifecycleComponent, Reloadable 
     }
 
     /**
-     * Builds a membership mask from a sequence of tokens, ignoring negation.
-     * Tokens naming unknown annotations are skipped.
+     * Builds a membership mask from a sequence of tokens, ignoring negation. Tokens naming unknown annotations are skipped.
      *
      * @param annotations the tokens
      * @return the membership mask

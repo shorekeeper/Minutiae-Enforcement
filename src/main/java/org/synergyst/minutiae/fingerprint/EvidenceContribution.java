@@ -3,11 +3,7 @@ package org.synergyst.minutiae.fingerprint;
 /**
  * A single signal's contribution to a match score, retained for explanation.
  *
- * <p>The {@code bits} field is the decayed, capped log-likelihood-ratio weight
- * the observation added to the total. An agreement contributes a positive
- * value, or a negative one on a near-ubiquitous value; a disagreement
- * contributes a negative value. An observation dominated within its dependence
- * family contributes exactly zero and remains in the explanation.
+ * <p>The {@code bits} field is the decayed, capped log-likelihood-ratio weight the observation added to the total. An agreement contributes a positive value, or a negative one on a near-ubiquitous value; a disagreement contributes a negative value. An observation dominated within its dependence family contributes exactly zero and remains in the explanation.
  *
  * @param type       signal type code
  * @param value      the agreed value, or the stored value that disagreed

@@ -1,9 +1,7 @@
 package org.synergyst.minutiae.net;
 
 /**
- * Cross-server directive kinds. The set is closed; an unrecognised kind read
- * from storage is skipped, which preserves forward compatibility across
- * mixed-version deployments during a rolling upgrade.
+ * Cross-server directive kinds. The set is closed; an unrecognised kind read from storage is skipped, which preserves forward compatibility across mixed-version deployments during a rolling upgrade.
  */
 public enum DirectiveKind {
 

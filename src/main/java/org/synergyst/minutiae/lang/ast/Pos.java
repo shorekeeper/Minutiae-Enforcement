@@ -3,8 +3,7 @@ package org.synergyst.minutiae.lang.ast;
 /**
  * One-based source position of a syntactic construct.
  *
- * <p>Positions address the first character of the construct and are carried on
- * every node for diagnostic attribution. Instances are immutable value objects.
+ * <p>Positions address the first character of the construct and are carried on every node for diagnostic attribution. Instances are immutable value objects.
  *
  * @param line   one-based line
  * @param column one-based column

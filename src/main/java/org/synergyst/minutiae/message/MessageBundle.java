@@ -8,20 +8,9 @@ import java.util.Map;
 /**
  * A single locale's message templates.
  *
- * <p>Templates for the closed key set are held in an array indexed by
- * {@link MessageKey#ordinal()} for constant-time retrieval without hashing. A
- * template absent from the backing configuration is stored as null and
- * resolved through the fallback chain by the message service. A multi-valued
- * configuration entry (a YAML list) is joined with newlines into a single
- * multi-line template during loading.
+ * <p>Templates for the closed key set are held in an array indexed by {@link MessageKey#ordinal()} for constant-time retrieval without hashing. A template absent from the backing configuration is stored as null and resolved through the fallback chain by the message service. A multi-valued configuration entry (a YAML list) is joined with newlines into a single multi-line template during loading.
  *
- * <p>Alongside the keyed array, the bundle retains a flat map of every string
- * leaf in the configuration, keyed by its dotted path. This dynamic layer
- * serves namespaces whose entries are operator-defined and therefore cannot be
- * enumerated in {@link MessageKey}, such as rank display names under
- * {@code rank.<id>}. List leaves are joined with newlines identically to keyed
- * templates. The map costs a few kilobytes per bundle and is built once at
- * load.
+ * <p>Alongside the keyed array, the bundle retains a flat map of every string leaf in the configuration, keyed by its dotted path. This dynamic layer serves namespaces whose entries are operator-defined and therefore cannot be enumerated in {@link MessageKey}, such as rank display names under {@code rank.<id>}. List leaves are joined with newlines identically to keyed templates. The map costs a few kilobytes per bundle and is built once at load.
  *
  * <p>A bundle is immutable after construction and safe for concurrent reads.
  */
@@ -41,8 +30,7 @@ public final class MessageBundle {
     /**
      * Loads a bundle from a configuration.
      *
-     * @param tag configuration-derived locale tag (the filename without
-     *            extension, lowercased)
+     * @param tag configuration-derived locale tag (the filename without extension, lowercased)
      * @param cfg the loaded bundle configuration
      * @return the bundle
      */
@@ -74,8 +62,7 @@ public final class MessageBundle {
     }
 
     /**
-     * Returns the template for a key, or null when this bundle does not define
-     * it.
+     * Returns the template for a key, or null when this bundle does not define it.
      *
      * @param key the message key
      * @return the template, or null
@@ -85,8 +72,7 @@ public final class MessageBundle {
     }
 
     /**
-     * Returns the template at a dotted path, or null when this bundle does not
-     * define it. Serves operator-defined namespaces outside the closed key set.
+     * Returns the template at a dotted path, or null when this bundle does not define it. Serves operator-defined namespaces outside the closed key set.
      *
      * @param path the dotted configuration path
      * @return the template, or null

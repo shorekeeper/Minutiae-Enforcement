@@ -3,12 +3,7 @@ package org.synergyst.minutiae.web.hive;
 /**
  * Canonical hive names, prefixed {@code HKEY_} in the registry convention.
  *
- * <p>Each hive is a distinct concern rooted at the top of the namespace. The
- * cases hive holds the whole sanction tree, descending subject to measure to
- * enforcer to sanction, so that provenance is expressed by hierarchy rather than
- * by cross reference. The remaining hives collect appeals, amendments, and system
- * state. These strings are the first path segment under which each subtree is
- * mounted.
+ * <p>Each hive is a distinct concern rooted at the top of the namespace. The cases hive holds the whole sanction tree, descending subject to measure to enforcer to sanction, so that provenance is expressed by hierarchy rather than by cross reference. The remaining hives collect appeals, amendments, and system state. These strings are the first path segment under which each subtree is mounted.
  */
 public final class HiveNames {
 

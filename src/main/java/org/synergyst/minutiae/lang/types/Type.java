@@ -5,17 +5,9 @@ import java.util.List;
 /**
  * A type of the definition language.
  *
- * <p>The representation is a closed sealed hierarchy. Named forms (sums,
- * records, events) compare by name, which is sound because every name is
- * registered exactly once, either by {@link Builtins} or by schema
- * elaboration under collision checking. Structural forms (functions, lists,
- * steps, rule shapes) compare component-wise.
+ * <p>The representation is a closed sealed hierarchy. Named forms (sums, records, events) compare by name, which is sound because every name is registered exactly once, either by {@link Builtins} or by schema elaboration under collision checking. Structural forms (functions, lists, steps, rule shapes) compare component-wise.
  *
- * <p>Assignability is identity for all forms except three deliberate axes:
- * an event type is assignable to the distinguished base event; a step type is
- * assignable to the base step; function types are assignable contravariantly
- * in parameters, covariantly in the result, and monotonically in effect.
- * List types are invariant.
+ * <p>Assignability is identity for all forms except three deliberate axes: an event type is assignable to the distinguished base event; a step type is assignable to the base step; function types are assignable contravariantly in parameters, covariantly in the result, and monotonically in effect. List types are invariant.
  */
 public sealed interface Type
         permits Type.Prim, Type.Sum, Type.Rec, Type.Event, Type.ListT,
@@ -49,8 +41,7 @@ public sealed interface Type
     }
 
     /**
-     * A nominal sum type. {@code name} doubles as the value-namespace path
-     * root under which constructors are addressed.
+     * A nominal sum type. {@code name} doubles as the value-namespace path root under which constructors are addressed.
      */
     record Sum(String name, List<Ctor> ctors) implements Type {
 
@@ -176,8 +167,7 @@ public sealed interface Type
     }
 
     /**
-     * Assignability of a value of type {@code from} to a position of type
-     * {@code to}.
+     * Assignability of a value of type {@code from} to a position of type {@code to}.
      *
      * @param from the value's type
      * @param to   the position's type

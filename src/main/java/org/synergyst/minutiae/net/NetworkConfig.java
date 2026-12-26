@@ -5,15 +5,10 @@ import org.bukkit.configuration.ConfigurationSection;
 /**
  * Immutable network-layer configuration.
  *
- * <p>Networking is disabled by default: a standalone deployment carries no
- * polling task and no directive traffic. The poll interval is clamped to a
- * floor that keeps the shared backend load negligible while bounding
- * propagation latency; the directive TTL bounds both replay after downtime
- * and table growth.
+ * <p>Networking is disabled by default: a standalone deployment carries no polling task and no directive traffic. The poll interval is clamped to a floor that keeps the shared backend load negligible while bounding propagation latency; the directive TTL bounds both replay after downtime and table growth.
  *
  * @param enabled        whether the directive bus operates
- * @param configuredId   operator-configured server identifier; blank selects
- *                       the generated persistent identifier
+ * @param configuredId   operator-configured server identifier; blank selects the generated persistent identifier
  * @param pollIntervalMs directive poll period in milliseconds
  * @param directiveTtlMs directive lifetime in milliseconds
  */

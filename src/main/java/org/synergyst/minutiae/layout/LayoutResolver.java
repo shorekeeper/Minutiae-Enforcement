@@ -1,32 +1,22 @@
 package org.synergyst.minutiae.layout;
 
 import org.synergyst.minutiae.annotation.RawAnnotation;
-import org.synergyst.minutiae.log.KernelLogger;
 import org.synergyst.minutiae.time.DurationSpec;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Resolves layout inheritance into flattened {@link Layout} instances.
  *
- * <p>Resolution proceeds by depth-first traversal with three-colour marking to
- * detect cycles. A layout fails resolution when it participates in an
- * inheritance cycle, references a missing parent, or descends from a failed
- * ancestor. Failure is isolated: a failed layout is logged and omitted from the
- * output while unrelated layouts resolve normally.
+ * <p>Resolution proceeds by depth-first traversal with three-colour marking to detect cycles. A layout fails resolution when it participates in an inheritance cycle, references a missing parent, or descends from a failed ancestor. Failure is isolated: a failed layout is reported to the problem sink and omitted from the output while unrelated layouts resolve normally.
  *
- * <p>Merge semantics: each nullable scalar field takes the child value when
- * present and the resolved parent value otherwise. The escalation ladder is
- * replaced wholesale by the child when present. Annotations are concatenated as
- * {@code parent-annotations ++ child-annotations}, preserving order and
- * duplicates; semantic de-duplication and conflict handling are out of scope
- * for structural resolution.
+ * <p>Merge semantics: each nullable scalar field takes the child value when present and the resolved parent value otherwise. The escalation ladder is replaced wholesale by the child when present. Annotations are concatenated as {@code parent-annotations ++ child-annotations}, preserving order and duplicates; semantic de-duplication and conflict handling are out of scope for structural resolution.
  *
- * <p>An instance is single-use: {@link #resolve()} mutates internal traversal
- * state and must be invoked at most once per instance.
+ * <p>An instance is single-use: {@link #resolve()} mutates internal traversal state and must be invoked at most once per instance.
  */
 public final class LayoutResolver {
 
@@ -37,15 +27,21 @@ public final class LayoutResolver {
     private static final DurationSpec[] EMPTY_ESCALATION = new DurationSpec[0];
     private static final RawAnnotation[] EMPTY_ANNOTATIONS = new RawAnnotation[0];
 
-    private final KernelLogger log;
+    private final Consumer<String> problems;
     private final Map<String, LayoutDefinition> definitions;
     private final Map<String, Integer> colour;
     private final Map<String, Layout> resolved;
 
     private int failures;
 
-    public LayoutResolver(final KernelLogger log, final Map<String, LayoutDefinition> definitions) {
-        this.log = log;
+    /**
+     * Creates a resolver over a definition set.
+     *
+     * @param problems    receives one description per layout that fails resolution
+     * @param definitions the definitions by key
+     */
+    public LayoutResolver(final Consumer<String> problems, final Map<String, LayoutDefinition> definitions) {
+        this.problems = problems;
         this.definitions = definitions;
         this.colour = new HashMap<>(definitions.size() * 2);
         this.resolved = new HashMap<>(definitions.size() * 2);
@@ -54,8 +50,7 @@ public final class LayoutResolver {
     /**
      * Resolves every definition supplied at construction.
      *
-     * @return a map from key to resolved layout, containing only successfully
-     *         resolved entries
+     * @return a map from key to resolved layout, containing only successfully resolved entries
      */
     public Map<String, Layout> resolve() {
         for (final String key : definitions.keySet()) {
@@ -80,15 +75,13 @@ public final class LayoutResolver {
     }
 
     private Layout resolveKey(final String key) {
-        final Integer state = colour.get(key);
-        if (state != null) {
-            if (state == DONE) {
-                return resolved.get(key);
-            }
-            if (state == IN_PROGRESS) {
-                log.error("layouts", "layout '%s' participates in an inheritance cycle", key);
-                return fail(key);
-            }
+        final int state = colour.getOrDefault(key, UNVISITED);
+        if (state == DONE) {
+            return resolved.get(key);
+        }
+        if (state == IN_PROGRESS) {
+            problems.accept("layout '" + key + "' participates in an inheritance cycle");
+            return fail(key);
         }
 
         colour.put(key, IN_PROGRESS);
@@ -97,14 +90,12 @@ public final class LayoutResolver {
         Layout parent = null;
         if (def.extendsKey() != null) {
             if (!definitions.containsKey(def.extendsKey())) {
-                log.error("layouts", "layout '%s' extends unknown parent '%s'",
-                        key, def.extendsKey());
+                problems.accept("layout '" + key + "' extends unknown parent '" + def.extendsKey() + "'");
                 return fail(key);
             }
             parent = resolveKey(def.extendsKey());
             if (parent == null) {
-                log.error("layouts", "layout '%s' disabled: parent '%s' failed to resolve",
-                        key, def.extendsKey());
+                problems.accept("layout '" + key + "' disabled: parent '" + def.extendsKey() + "' failed to resolve");
                 return fail(key);
             }
         }

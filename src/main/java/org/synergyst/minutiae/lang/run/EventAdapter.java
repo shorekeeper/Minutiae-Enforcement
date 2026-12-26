@@ -8,21 +8,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Adapts platform event facts into the record values the interpreter
- * consumes.
+ * Adapts platform event facts into the record values the interpreter consumes.
  *
- * <p>Conversion follows the record shape field by field: {@code subject}
- * becomes the canonical UUID text of the subject account (the empty text when
- * the subject is unknown), {@code subject_name} the display name, and every
- * remaining field is drawn from the facts map by name and converted by the
- * field's declared type. A fact absent from the map or carrying an
- * incompatible runtime class yields the field type's neutral value (zero,
- * empty text, false), so a malformed platform event degrades to unsatisfied
- * guard comparisons rather than a dispatch fault - the fail-safe posture of
- * the engine.
+ * <p>Conversion follows the record shape field by field: {@code subject} becomes the canonical UUID text of the subject account (the empty text when the subject is unknown), {@code subject_name} the display name, and every remaining field is drawn from the facts map by name and converted by the field's declared type. A fact absent from the map or carrying an incompatible runtime class yields the field type's neutral value (zero, empty text, false), so a malformed platform event degrades to unsatisfied guard comparisons rather than a dispatch fault - the fail-safe posture of the engine.
  *
- * <p>The adapter is stateless and allocation-bounded: one record value and
- * one backing list per event, sized exactly to the shape.
+ * <p>The adapter is stateless and allocation-bounded: one record value and one backing list per event, sized exactly to the shape.
  */
 public final class EventAdapter {
 
@@ -60,8 +50,7 @@ public final class EventAdapter {
         if (declared == Type.BOOL) {
             return new Value.BoolV(raw instanceof Boolean b && b);
         }
-        // Text is the remaining event-field type; a foreign runtime class is
-        // rendered rather than rejected, preserving fail-safe dispatch.
+        // Text is the remaining event-field type; a foreign runtime class is rendered rather than rejected, preserving fail-safe dispatch.
         return new Value.TextV(raw == null ? "" : String.valueOf(raw));
     }
 }

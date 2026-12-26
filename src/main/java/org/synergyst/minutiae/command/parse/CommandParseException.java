@@ -6,15 +6,9 @@ import org.synergyst.minutiae.message.MessageKey;
 /**
  * Raised when raw command input violates the ban command surface grammar.
  *
- * <p>A parse failure carries a message key and its arguments, so the command
- * boundary renders it through the localisation service in the sender's locale.
- * The exception message is set to the key path, giving non-localised consumers
- * (the web panel, logs) a stable machine-readable identifier. A raw-string
- * form is retained for diagnostics originating in nested validators that are
- * not themselves keyed.
+ * <p>A parse failure carries a message key and its arguments, so the command boundary renders it through the localisation service in the sender's locale. The exception message is set to the key path, giving non-localised consumers (the web panel, logs) a stable machine-readable identifier. A raw-string form is retained for diagnostics originating in nested validators that are not themselves keyed.
  *
- * <p>Parse failures are recoverable at the command boundary: the handler
- * reports the message to the sender and completes without further effect.
+ * <p>Parse failures are recoverable at the command boundary: the handler reports the message to the sender and completes without further effect.
  */
 public final class CommandParseException extends RuntimeException {
 

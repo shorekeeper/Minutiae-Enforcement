@@ -21,42 +21,21 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Central coordinator of the Bayesian fingerprint model, its learned
- * reliability beliefs, the distinct-person exemptions, and the collaborators
- * that supply its inputs.
+ * Central coordinator of the Bayesian fingerprint model, its learned reliability beliefs, the distinct-person exemptions, and the collaborators that supply its inputs.
  *
- * <p>The engine holds a single published {@link EvidenceModel}, the
- * value-frequency oracle that estimates the non-match likelihood, the network
- * classifier that labels remote addresses, the session-correlation
- * configuration governing the behavioural adjustment, and the set of account
- * pairs adjudicated as distinct persons. It exposes login assessment, single
- * account assessment for diagnostic display, belief adjudication, and
- * exemption management.
+ * <p>The engine holds a single published {@link EvidenceModel}, the value-frequency oracle that estimates the non-match likelihood, the network classifier that labels remote addresses, the session-correlation configuration governing the behavioural adjustment, and the set of account pairs adjudicated as distinct persons. It exposes login assessment, single account assessment for diagnostic display, belief adjudication, and exemption management.
  *
  * <h2>Observation construction</h2>
  *
- * <p>A candidate account's stored signals of the probe's types are folded into
- * one observation per probe type: an agreement when any stored value equals the
- * probe value, otherwise a disagreement against the most recently stored value
- * of that type. A type with no stored value yields no observation. The model
- * therefore sees both what matched and what contradicted, rather than
- * agreements alone.
+ * <p>A candidate account's stored signals of the probe's types are folded into one observation per probe type: an agreement when any stored value equals the probe value, otherwise a disagreement against the most recently stored value of that type. A type with no stored value yields no observation. The model therefore sees both what matched and what contradicted, rather than agreements alone.
  *
  * <h2>Exemptions</h2>
  *
- * <p>A pair adjudicated as distinct persons is held in memory as a canonical
- * pair key and is never proposed as a candidate in either direction. The set is
- * loaded at boot, refreshed alongside the frequency snapshot so that a pair
- * recorded by another instance sharing the backend takes effect within one
- * refresh period, and updated in place by this instance's own recordings.
+ * <p>A pair adjudicated as distinct persons is held in memory as a canonical pair key and is never proposed as a candidate in either direction. The set is loaded at boot, refreshed alongside the frequency snapshot so that a pair recorded by another instance sharing the backend takes effect within one refresh period, and updated in place by this instance's own recordings.
  *
  * <h2>Threading</h2>
  *
- * <p>Assessment is asynchronous end to end: it composes storage stages and
- * never blocks the calling thread. Belief adjudication, exemption recording,
- * and snapshot rebuild dispatch their I/O to the asynchronous scheduler and
- * publish by wholesale reference assignment. The boot method is the only place
- * that joins storage on the calling thread.
+ * <p>Assessment is asynchronous end to end: it composes storage stages and never blocks the calling thread. Belief adjudication, exemption recording, and snapshot rebuild dispatch their I/O to the asynchronous scheduler and publish by wholesale reference assignment. The boot method is the only place that joins storage on the calling thread.
  */
 public final class FingerprintEngine implements LifecycleComponent, Reloadable {
 
@@ -79,8 +58,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
     private final StorageFrequencyOracle oracle;
     private final SessionCorrelation correlation;
 
-    // Both published references are replaced wholesale; a reader observes
-    // either the previous or the next state in full.
+    // Both published references are replaced wholesale; a reader observes either the previous or the next state in full.
     private volatile EvidenceModel model;
     private volatile Set<String> exemptPairs = Set.of();
 
@@ -137,8 +115,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
     }
 
     /**
-     * Rebuilds the evidence model from the persisted belief table, using each
-     * signal type's catalogue prior where no belief is stored.
+     * Rebuilds the evidence model from the persisted belief table, using each signal type's catalogue prior where no belief is stored.
      *
      * @return the number of persisted beliefs applied over their priors
      */
@@ -169,8 +146,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
     }
 
     /**
-     * Triggers an asynchronous rebuild of the frequency snapshot and the
-     * exemption set.
+     * Triggers an asynchronous rebuild of the frequency snapshot and the exemption set.
      *
      * @param now the rebuild timestamp in epoch milliseconds
      */
@@ -188,14 +164,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
     /**
      * Assesses a connecting login against every candidate account.
      *
-     * <p>The rows are the stored signals, of the probe's types, of every active
-     * connection-blocking sanction whose account agrees with the probe on at
-     * least one signal. They are grouped by account; the probe's own account
-     * and every account exempted against it are excluded; each remaining
-     * account is scored under the evidence model. The best candidate is then
-     * correlated against the probe's temporal activity, the adjustment being
-     * bounded by the correlation configuration. Any correlation failure
-     * degrades to the unadjusted field-agreement score.
+     * <p>The rows are the stored signals, of the probe's types, of every active connection-blocking sanction whose account agrees with the probe on at least one signal. They are grouped by account; the probe's own account and every account exempted against it are excluded; each remaining account is scored under the evidence model. The best candidate is then correlated against the probe's temporal activity, the adjustment being bounded by the correlation configuration. Any correlation failure degrades to the unadjusted field-agreement score.
      *
      * @param rows         candidate stored signals
      * @param probe        the connection's probe
@@ -219,8 +188,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
     }
 
     /**
-     * Assesses a single account's stored signals against a probe, retaining the
-     * full per-observation decomposition for display.
+     * Assesses a single account's stored signals against a probe, retaining the full per-observation decomposition for display.
      *
      * @param rows  stored signals of one account, of the probe's types
      * @param probe the probe
@@ -239,16 +207,14 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
             return null;
         }
         final String self = probeSubject == null ? null : probeSubject.toString();
-        // A sorted grouping makes tie-breaking between equal posteriors
-        // deterministic across runs.
+        // A sorted grouping makes tie-breaking between equal posteriors deterministic across runs.
         final Map<String, List<MatchingSignalRow>> byAccount = new TreeMap<>();
         for (final MatchingSignalRow r : rows) {
             byAccount.computeIfAbsent(r.uuid(), k -> new ArrayList<>(8)).add(r);
         }
         EvasionAssessment best = null;
         for (final Map.Entry<String, List<MatchingSignalRow>> e : byAccount.entrySet()) {
-            // Evasion is a different account; the account's own record and a pair
-            // adjudicated distinct are not candidates.
+            // Evasion is a different account; the account's own record and a pair adjudicated distinct are not candidates.
             if (self != null && (self.equals(e.getKey()) || isExempt(self, e.getKey()))) {
                 continue;
             }
@@ -265,8 +231,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
     }
 
     /**
-     * Folds one account's stored signals into per-type observations against a
-     * probe.
+     * Folds one account's stored signals into per-type observations against a probe.
      *
      * @param stored the account's stored signals, of the probe's types
      * @param probe  the probe
@@ -306,9 +271,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
                 counts[n] = oracle.accountsBearing(t, v);
                 observed[n] = agreeing.observedAt();
             } else {
-                // The disagreement is measured against the most recent stored
-                // value, whose frequency estimates the chance that two distinct
-                // people would have agreed on it.
+                // The disagreement is measured against the most recent stored value, whose frequency estimates the chance that two distinct people would have agreed on it.
                 values[n] = latest.value();
                 agrees[n] = false;
                 counts[n] = oracle.accountsBearing(t, latest.value());
@@ -330,8 +293,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
      * @param probeUuid     the probe account UUID string
      * @param candidateUuid the candidate account UUID string
      * @param now           the reference time in epoch milliseconds
-     * @return a stage yielding the correlation score, neutral on any failure or
-     *         when either account has no recorded interval
+     * @return a stage yielding the correlation score, neutral on any failure or when either account has no recorded interval
      */
     private CompletableFuture<CorrelationScore> correlate(final String probeUuid,
                                                           final String candidateUuid,
@@ -346,8 +308,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
                 storage.listSessionIntervals(candidateUuid, limit);
         final CompletableFuture<long[]> ha = storage.hourHistogram(probeUuid);
         final CompletableFuture<long[]> hb = storage.hourHistogram(candidateUuid);
-        // The joins below run only after every stage has completed, so they
-        // return immediately and never park the thread.
+        // The joins below run only after every stage has completed, so they return immediately and never park the thread.
         return CompletableFuture.allOf(a, b, ha, hb).thenApply(ignored -> {
             final List<SessionIntervalRow> ia = a.join();
             final List<SessionIntervalRow> ib = b.join();
@@ -393,8 +354,7 @@ public final class FingerprintEngine implements LifecycleComponent, Reloadable {
     // ----------------------------------------------------------------------
 
     /**
-     * Updates the reliability beliefs of the signal types that composed a flag
-     * according to a moderator's verdict, persists them, and rebuilds the model.
+     * Updates the reliability beliefs of the signal types that composed a flag according to a moderator's verdict, persists them, and rebuilds the model.
      *
      * @param types     the signal type codes that agreed in the flagged match
      * @param confirmed whether the moderator confirmed the flag as true evasion

@@ -18,6 +18,12 @@ repositories {
     maven("https://repo.papermc.io/repository/maven-public/")
 }
 
+// Editor tooling compiled against the plugin classes. The source set has no part in the plugin archive.
+val tool: SourceSet by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+    runtimeClasspath += output + compileClasspath
+}
+
 dependencies {
     compileOnly("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
     implementation("org.xerial:sqlite-jdbc:3.47.1.0")
@@ -43,6 +49,24 @@ tasks {
         options.release.set(21)
         // Paper's Brigadier command registrar is annotated @ApiStatus.Experimental.
         options.compilerArgs.add("-Xlint:all,-processing")
+    }
+
+    named<JavaCompile>("compileToolJava") {
+        options.encoding = "UTF-8"
+        options.release.set(21)
+    }
+
+    // Writes a java argument file holding the classpath of the tool, so an editor starts the compiler without a Gradle run per invocation. The classpath goes through a file because it exceeds the command-line limit of some platforms.
+    register("alamCheckClasspath") {
+        dependsOn("classes", "toolClasses")
+        val target = layout.buildDirectory.file("alam-check.args")
+        val classpath = tool.runtimeClasspath
+        inputs.files(classpath)
+        outputs.file(target)
+        doLast {
+            val joined = classpath.files.joinToString(File.pathSeparator) { it.absolutePath.replace("\\", "\\\\") }
+            target.get().asFile.writeText("-cp\n\"" + joined + "\"\n")
+        }
     }
 
     compileTestJava {
@@ -76,8 +100,11 @@ tasks {
         minecraftVersion("1.21.4")
         pluginJars.from(shadowJar.flatMap { it.archiveFile })
 
+        // The server runs as a child process whose stdout is a pipe, so the JVM encodes it in the native ANSI code page; Gradle decodes that pipe as UTF-8. Both streams are pinned to UTF-8 so non-ASCII console output survives.
         jvmArgs(
-            "-Dcom.mojang.eula.agree=true"
+            "-Dcom.mojang.eula.agree=true",
+            "-Dstdout.encoding=UTF-8",
+            "-Dstderr.encoding=UTF-8"
         )
     }
 

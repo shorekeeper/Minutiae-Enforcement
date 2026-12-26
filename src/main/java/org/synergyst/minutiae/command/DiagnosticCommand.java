@@ -38,12 +38,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Diagnostic command tree exposing subsystem state.
  *
- * <p>Root literal {@code me-ban} with subcommands for storage liveness, rule,
- * layout, annotation, and fingerprint inspection. Every subcommand is
- * permission-gated and renders its output through the message service, so
- * diagnostic text is localisable and configurable alongside enforcement text.
- * Storage and fingerprint probes are asynchronous; their results are delivered
- * on completion.
+ * <p>Root literal {@code me-ban} with subcommands for storage liveness, rule, layout, annotation, and fingerprint inspection. Every subcommand is permission-gated and renders its output through the message service, so diagnostic text is localisable and configurable alongside enforcement text. Storage and fingerprint probes are asynchronous; their results are delivered on completion.
  */
 public final class DiagnosticCommand {
 
@@ -318,11 +313,7 @@ public final class DiagnosticCommand {
     }
 
     /**
-     * Records a moderator's verdict on the most recent evasion alert of an
-     * account. A confirmed match reinforces the reliability of every signal type
-     * that carried the flag; a distinct verdict penalises them and additionally
-     * records the pair as distinct persons so the same household is not flagged
-     * again.
+     * Records a moderator's verdict on the most recent evasion alert of an account. A confirmed match reinforces the reliability of every signal type that carried the flag; a distinct verdict penalises them and additionally records the pair as distinct persons so the same household is not flagged again.
      */
     private void adjudicate(final Ctx ctx, final boolean match) {
         final String name = ctx.str("suspect");
@@ -459,9 +450,7 @@ public final class DiagnosticCommand {
     }
 
     /**
-     * Reports the configured retention horizons without removing any row. No
-     * count is shown: counting each table would cost a full scan per table for
-     * information the operator can obtain from the executed prune itself.
+     * Reports the configured retention horizons without removing any row. No count is shown: counting each table would cost a full scan per table for information the operator can obtain from the executed prune itself.
      */
     private void prunePreview(final Ctx ctx) {
         if (!retention.enabled()) {

@@ -8,9 +8,7 @@ import java.util.Locale;
 /**
  * Top-level runtime configuration snapshot.
  *
- * <p>A snapshot is materialised once from the backing {@link FileConfiguration}
- * and is thereafter immutable. Consumers hold the record directly; no live view
- * of the underlying file is exposed.
+ * <p>A snapshot is materialised once from the backing {@link FileConfiguration} and is thereafter immutable. Consumers hold the record directly; no live view of the underlying file is exposed.
  *
  * @param storage     storage subsystem configuration
  * @param retention   data-retention configuration

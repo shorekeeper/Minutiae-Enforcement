@@ -15,7 +15,7 @@ final class PlannerLoweringTest {
             + "template<Measure M> verdict v = (e) -> "
             + LangFixture.sanction("M", "Duration::Fixed(BASE)") + ";\n"
             + "rule<Chat> lr { condition { trigger = Trigger::Atomic; guard = Guard::Always; }"
-            + " => verdict = v<Measure::WARN>; }\n"
+            + " => verdict = v<Measure::MUTE>; }\n"
             + "automaton lib_auto { use lr; }\n";
 
     private static final String MAIN = "import \"lib/common.alam\";\n"

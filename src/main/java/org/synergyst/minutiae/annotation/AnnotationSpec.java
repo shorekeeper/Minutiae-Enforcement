@@ -3,14 +3,7 @@ package org.synergyst.minutiae.annotation;
 /**
  * Static description of a known annotation.
  *
- * <p>An annotation is identified by an {@code ordinal} in the range
- * {@code [0, 63]}, permitting its membership in a set to be represented as a
- * single bit within a 64-bit mask. The {@code name} is the invocation identifier
- * without the {@code @} sigil. {@code permission} is the node a sender must hold
- * to apply the annotation. {@code scope} constrains where the annotation may
- * appear. {@code hint} classifies the parameter shape for tab completion and is
- * advisory only. {@code validator} enforces the parameter schema and is
- * authoritative.
+ * <p>An annotation is identified by an {@code ordinal} in the range {@code [0, 63]}, permitting its membership in a set to be represented as a single bit within a 64-bit mask. The {@code name} is the invocation identifier without the {@code @} sigil. {@code permission} is the node a sender must hold to apply the annotation. {@code scope} constrains where the annotation may appear. {@code hint} classifies the parameter shape for tab completion and is advisory only. {@code validator} enforces the parameter schema and is authoritative.
  *
  * @param ordinal    dense set index, {@code [0, 63]}
  * @param name       annotation name without sigil

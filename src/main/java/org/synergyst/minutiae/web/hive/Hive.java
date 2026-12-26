@@ -10,14 +10,9 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Federated resolver over the Hive namespace.
  *
- * <p>The Hive is a virtual filesystem of read projections modelled on a registry.
- * The root enumerates the hives; each hive is mounted under its {@code HKEY_}
- * name and resolves its own subtree by path descent. Resolution routes the root
- * to the root provider and any other path to the provider mounted under its first
- * segment; an unmounted prefix resolves to null.
+ * <p>The Hive is a virtual filesystem of read projections modelled on a registry. The root enumerates the hives; each hive is mounted under its {@code HKEY_} name and resolves its own subtree by path descent. Resolution routes the root to the root provider and any other path to the provider mounted under its first segment; an unmounted prefix resolves to null.
  *
- * <p>The Hive holds no mutable state after boot and is safe for concurrent
- * resolution.
+ * <p>The Hive holds no mutable state after boot and is safe for concurrent resolution.
  */
 public final class Hive implements LifecycleComponent {
 

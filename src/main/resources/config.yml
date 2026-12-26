@@ -5,29 +5,20 @@
 # ==========================================================================
 # User-facing message localisation.
 # --------------------------------------------------------------------------
-# Message templates are authored in MiniMessage format under lang/<tag>.yml.
-# The bundle for a recipient is selected by locale with a fallback chain:
-# the exact tag (e.g. en_us), then the language (en), then the default locale
-# below, then a built-in placeholder. Operator log output is unaffected and
-# remains English.
+# Message templates are authored in MiniMessage format under lang/<tag>.yml. The bundle for a recipient is selected by locale with a fallback chain: the exact tag (e.g. en_us), then the language (en), then the default locale below, then a built-in placeholder. Operator log output is unaffected and remains English.
 # ==========================================================================
 messages:
   default-locale: ru
-  per-player-locale: true
+  # just for pre-alpha
+  per-player-locale: false
   reason:
-    # Maximum characters of a reason shown inline before it is abbreviated with
-    # an ellipsis; the full reason remains available in the hover card.
+    # Maximum characters of a reason shown inline before it is abbreviated with an ellipsis; the full reason remains available in the hover card.
     abbreviate: 32
 
 # ==========================================================================
 # Rank attribution.
 # --------------------------------------------------------------------------
-# Maps permission nodes to rank identifiers used in broadcasts and staff
-# notifications through the {rank} placeholder. Entries are scanned in order;
-# the first node the issuer holds wins, so list senior ranks first. Display
-# names are localised in lang/<tag>.yml under rank.<id>. The console sender
-# resolves to 'console' without a scan; senders matching nothing resolve to
-# 'default'.
+# Maps permission nodes to rank identifiers used in broadcasts and staff notifications through the {rank} placeholder. Entries are scanned in order; the first node the issuer holds wins, so list senior ranks first. Display names are localised in lang/<tag>.yml under rank.<id>. The console sender resolves to 'console' without a scan; senders matching nothing resolve to 'default'.
 # ==========================================================================
 ranks:
   default: staff
@@ -40,10 +31,7 @@ ranks:
 # ==========================================================================
 # Public broadcast of applied sanctions.
 # --------------------------------------------------------------------------
-# When enabled, a sanction whose measure is listed below is announced to all
-# online players. The @silent annotation (and @shadow, which implies it)
-# suppresses the broadcast. Warnings and stayed or dry-run sanctions are never
-# broadcast.
+# When enabled, a sanction whose measure is listed below is announced to all online players. The @silent annotation (and @shadow, which implies it) suppresses the broadcast. Warnings and stayed or dry-run sanctions are never broadcast.
 # ==========================================================================
 broadcast:
   enabled: true
@@ -52,16 +40,11 @@ broadcast:
   lift: true
 
 storage:
-  # Backend selector: SQLITE or MYSQL. The MYSQL backend serves MySQL and
-  # MariaDB and requires the com.mysql:mysql-connector-j artefact on the
-  # runtime classpath. Multi-server deployments require MYSQL: the network
-  # layer propagates effects through the shared backend, which a file-backed
-  # database cannot provide across processes.
+  # Backend selector: SQLITE or MYSQL. The MYSQL backend serves MySQL and MariaDB and requires the com.mysql:mysql-connector-j artefact on the runtime classpath. Multi-server deployments require MYSQL: the network layer propagates effects through the shared backend, which a file-backed database cannot provide across processes.
   driver: SQLITE
 
   sqlite:
-    # Database file path, resolved relative to the plugin data folder unless
-    # an absolute path is supplied.
+    # Database file path, resolved relative to the plugin data folder unless an absolute path is supplied.
     file: minutiae.db
 
   mysql:
@@ -76,21 +59,15 @@ storage:
   pool:
     # Maximum number of physical JDBC connections held by the pool.
     max-connections: 4
-    # Connection acquisition timeout in milliseconds. A borrow attempt that
-    # exceeds this bound fails deterministically instead of blocking forever.
+    # Connection acquisition timeout in milliseconds. A borrow attempt that exceeds this bound fails deterministically instead of blocking forever.
     acquire-timeout-ms: 5000
     # Lock-wait bound applied per connection, in milliseconds.
     busy-timeout-ms: 5000
-    # Probe a connection before handing it out and replace it when the probe
-    # fails. Required on network-backed backends, whose server-side idle
-    # timeout silently closes long-lived connections.
+    # Probe a connection before handing it out and replace it when the probe fails. Required on network-backed backends, whose server-side idle timeout silently closes long-lived connections.
     validate-on-borrow: true
 
   # ------------------------------------------------------------------------
-  # Data retention. Horizons bound the age of derived and observational rows.
-  # Authoritative sanction, appeal, and rule records are never pruned. A
-  # horizon of zero disables pruning of its table. Disabled by default: an
-  # operator must choose a retention policy deliberately.
+  # Data retention. Horizons bound the age of derived and observational rows. Authoritative sanction, appeal, and rule records are never pruned. A horizon of zero disables pruning of its table. Disabled by default: an operator must choose a retention policy deliberately.
   # ------------------------------------------------------------------------
   retention:
     enabled: false
@@ -118,29 +95,70 @@ boot:
 # ==========================================================================
 # Background maintenance.
 # --------------------------------------------------------------------------
-# The maintenance task periodically evicts stale in-memory sessions, sweeps
-# expired behavioural records, and reconciles concealment so that a lapsed
-# ghost or shadow becomes visible again without a rejoin.
+# The maintenance task periodically evicts stale in-memory sessions, sweeps expired behavioural records, and reconciles concealment so that a lapsed ghost or shadow becomes visible again without a rejoin.
 # ==========================================================================
 maintenance:
   # Sweep interval in seconds.
   interval: 30
-  # Grace period, in seconds, for which a disconnected player's fingerprint
-  # session is retained so that a sanction issued shortly after disconnect can
-  # still capture their signals.
+  # Grace period, in seconds, for which a disconnected player's fingerprint session is retained so that a sanction issued shortly after disconnect can still capture their signals.
   session-grace: 300
 
 # ==========================================================================
 # Escalation policy.
 # --------------------------------------------------------------------------
-# Governs how an active probation window (opened by @probation(<d>)) aggravates
-# a repeat offence under the same rule or joinder chain. In STEP mode the
-# escalation ladder advances by one extra rung; in MULTIPLIER mode the computed
-# duration is scaled by 'probation-multiplier'.
+# Governs how an active probation window (opened by @probation(<d>)) aggravates a repeat offence under the same rule or joinder chain. In STEP mode the escalation ladder advances by one extra rung; in MULTIPLIER mode the computed duration is scaled by 'probation-multiplier'.
 # ==========================================================================
 escalation:
   probation-mode: STEP
   probation-multiplier: 2.0
+
+# ==========================================================================
+# Provisional holds.
+# --------------------------------------------------------------------------
+# A sanction issued with @remand is a holding action taken before a decision. Its duration is cut to 'max' at issuance, and staff are notified through the review channel when the hold lapses. An unconfirmed hold never counts toward precedent; amending it with @amend confirms it. Set 'permanent' to disable the cut.
+# ==========================================================================
+provisional:
+  max: 24h
+
+# ==========================================================================
+# Appeals.
+# --------------------------------------------------------------------------
+# A sanction admits at most 'max-per-sanction' appeals. After a denial the next appeal is admitted once 'retry-after' has passed, and it must be decided by a reviewer who has not ruled on the sanction before. The denial of the last appeal closes the sanction to further appeal; '/enforce reopen <id>' opens it again and restarts the count. Only the claims of the sanctioned player count toward both limits, whatever their ground; a claim a staff member files with '/enforce contest' does not. Confirming a provisional hold with @amend restarts the count as well.
+# ==========================================================================
+appeals:
+  max-per-sanction: 2
+  retry-after: 24h
+
+# ==========================================================================
+# Repeated sanctions.
+# --------------------------------------------------------------------------
+# A second sanction of one subject under the same primary rule is refused while an earlier, unlifted one was issued less than 'window' ago: two sanctions for one act are usually two moderators, or a moderator and an automaton, reacting to the same conduct. Conduct that continues is added to the existing case with @weave(#id), and a mistaken sanction is corrected with @amend(id); neither is refused. The refusal applies to automata as well. Set '0s' to disable it.
+# ==========================================================================
+double-jeopardy:
+  window: 10m
+
+# ==========================================================================
+# Second signature.
+# --------------------------------------------------------------------------
+# A sanction of a measure listed in 'required-for' is recorded at issuance but imposes nothing until a staff member other than its issuer signs it with '/enforce cosign <id>'. A listed measure with a finite term needs the signature only when the term reaches 'term-from'; a term that never ends always needs it. A sanction left unsigned for 'window' is vacated and staff are notified. To remove a subject at once while the signature is pending, issue a holding action with @remand. An empty list disables the requirement; without this section the default below applies.
+# ==========================================================================
+cosign:
+  required-for: [CUSTODY]
+  term-from: 30d
+  window: 30m
+
+# ==========================================================================
+# Standards of proof.
+# --------------------------------------------------------------------------
+# The posterior probability of evasion an automaton must hold before it may request a measure on an evasion event. A firing below the standard of its measure is rejected. A measure not listed takes the standard of the nearest lighter listed measure.
+# ==========================================================================
+standards:
+  WARN: 0.5
+  MUTE: 0.6
+  SUSPENSION: 0.8
+  CUSTODY: 0.95
+  # A sanction issued by hand whose measure has a standard at or above this value must state its evidence with @evidence(url="..."). Automata are not affected: the event that fired an automaton is its ground. Remove the key to demand evidence for no measure on this ground; layouts carrying @evidence(required) demand it regardless.
+  evidence-from: 0.95
 
 rules:
   # Rule registry file, resolved relative to the plugin data folder.
@@ -153,10 +171,7 @@ layouts:
 # ==========================================================================
 # Annotation relationship matrix.
 # --------------------------------------------------------------------------
-# Names are given without the '@' sigil. 'implies' expands one annotation into
-# others transitively. 'requires' mandates the presence of companions. Each
-# 'conflicts' entry is an unordered pair that may not co-occur. References to
-# unknown annotation names are reported and ignored.
+# Names are given without the '@' sigil. 'implies' expands one annotation into others transitively. 'requires' mandates the presence of companions. Each 'conflicts' entry is an unordered pair that may not co-occur. References to unknown annotation names are reported and ignored.
 # ==========================================================================
 annotations:
 
@@ -171,19 +186,13 @@ annotations:
 # ==========================================================================
 # Fingerprint / ban-evasion detection.
 # --------------------------------------------------------------------------
-# Rich signals are recorded for connection-blocking sanctions. On login a
-# probe of the incoming connection is scored against those recorded signals;
-# a match whose summed weight reaches 'threshold' raises an evasion alert.
-# Weights are the scoring contribution of each signal type and are stored with
-# each captured signal, so a weight change affects only future captures.
+# Rich signals are recorded for connection-blocking sanctions. On login a probe of the incoming connection is scored against those recorded signals; a match whose summed weight reaches 'threshold' raises an evasion alert. Weights are the scoring contribution of each signal type and are stored with each captured signal, so a weight change affects only future captures.
 # ==========================================================================
 fingerprint:
   # Master switch. When false, no signals are captured and no login is scored.
   enabled: true
 
-  # Upper bound, in milliseconds, on the time a login waits for its evasion
-  # assessment. An assessment that exceeds the bound is abandoned for that
-  # login and the connection proceeds unscored.
+  # Upper bound, in milliseconds, on the time a login waits for its evasion assessment. An assessment that exceeds the bound is abandoned for that login and the connection proceeds unscored.
   assess-timeout-ms: 1500
 
   weights:
@@ -194,24 +203,17 @@ fingerprint:
     name-pattern: 0.1
 
   # ------------------------------------------------------------------------
-  # Reverse-DNS derivation. When enabled, the PTR record of a connecting
-  # address is resolved (off the main thread only) and reduced to a digit-
-  # normalised host pattern, clustering hosts of the same provider. Disabled
-  # by default because it incurs a name lookup per fresh connection.
+  # Reverse-DNS derivation. When enabled, the PTR record of a connecting address is resolved (off the main thread only) and reduced to a digit- normalised host pattern, clustering hosts of the same provider. Disabled by default because it incurs a name lookup per fresh connection.
   # ------------------------------------------------------------------------
   reverse-dns: false
 
   # ------------------------------------------------------------------------
-  # Bayesian evidence model. Scores combine per-signal log-likelihood-ratio
-  # weights in bits into a calibrated posterior probability of shared identity.
+  # Bayesian evidence model. Scores combine per-signal log-likelihood-ratio weights in bits into a calibrated posterior probability of shared identity.
   #   prior-evasion-rate : base rate of evasion; small values are conservative.
-  #   shrinkage-z        : standard deviations of downward shift applied to each
-  #                        reliability estimate before use.
+  #   shrinkage-z        : standard deviations of downward shift applied to each reliability estimate before use.
   #   weight-cap-bits    : bound on the evidence any single signal may add.
   #   flag-threshold     : posterior probability at which a login is flagged.
-  #   datacenter-attenuation : factor applied to address evidence, in both
-  #                        directions, when the connecting address belongs
-  #                        to a hosting or proxy network.
+  #   datacenter-attenuation : factor applied to address evidence, in both directions, when the connecting address belongs to a hosting or proxy network.
   # ------------------------------------------------------------------------
   evidence:
     prior-evasion-rate: 0.001
@@ -221,10 +223,7 @@ fingerprint:
     datacenter-attenuation: 0.3
 
   # ------------------------------------------------------------------------
-  # Network classification. Longest-prefix CIDR catalogue labelling addresses
-  # with a provider or autonomous-system name and a datacenter/VPN flag. A
-  # datacenter label is shared by many accounts and therefore carries low
-  # evidential weight automatically through the frequency model.
+  # Network classification. Longest-prefix CIDR catalogue labelling addresses with a provider or autonomous-system name and a datacenter/VPN flag. A datacenter label is shared by many accounts and therefore carries low evidential weight automatically through the frequency model.
   # ------------------------------------------------------------------------
   network:
     entries: []
@@ -233,10 +232,7 @@ fingerprint:
     # - { cidr: "198.51.100.0/24", asn: "EXAMPLE-ISP", datacenter: false }
 
   # ------------------------------------------------------------------------
-  # Session-correlation heuristic. A bounded behavioural log-odds adjustment
-  # from temporal activity: handoffs raise, simultaneous presence lowers, and
-  # active-hour similarity weakly raises the score. Every term is capped, and
-  # the total is clamped, so behaviour cannot override field evidence.
+  # Session-correlation heuristic. A bounded behavioural log-odds adjustment from temporal activity: handoffs raise, simultaneous presence lowers, and active-hour similarity weakly raises the score. Every term is capped, and the total is clamped, so behaviour cannot override field evidence.
   # ------------------------------------------------------------------------
   correlation:
     handoff-gap-millis: 120000
@@ -250,9 +246,7 @@ fingerprint:
     interval-limit: 200
 
   # ------------------------------------------------------------------------
-  # Account clustering. Hard links (rare shared values) union accounts
-  # unconditionally; soft links (common shared values) accumulate weighted
-  # evidence and merge only above a threshold; ubiquitous values are discarded.
+  # Account clustering. Hard links (rare shared values) union accounts unconditionally; soft links (common shared values) accumulate weighted evidence and merge only above a threshold; ubiquitous values are discarded.
   # ------------------------------------------------------------------------
   clustering:
     hard-max-bearers: 3
@@ -263,46 +257,33 @@ fingerprint:
 # ==========================================================================
 # Behavioural enforcement.
 # --------------------------------------------------------------------------
-# Governs the mechanisms behind non-connection measures (MUTE, QUARANTINE) and
-# the behavioural annotations (@shadow, @ghost, @rubberband, @remand). A muted
-# player cannot use chat or the listed commands. A quarantined player is
-# confined within 'radius' blocks of the anchor. A rubberbanded player has any
-# per-move displacement beyond 'leash' blocks rolled back.
+# Governs the mechanisms behind non-connection measures (MUTE, QUARANTINE) and the behavioural annotations (@shadow, @ghost, @rubberband, @remand). A muted player cannot use chat or the listed commands. A quarantined player is confined within 'radius' blocks of the anchor. A rubberbanded player has any per-move displacement beyond 'leash' blocks rolled back.
 # ==========================================================================
 behaviour:
   quarantine:
-    # World name of the confinement anchor. When absent at runtime the primary
-    # world is used and a warning is logged.
+    # World name of the confinement anchor. When absent at runtime the primary world is used and a warning is logged.
     world: world
     x: 0.5
     y: 100.0
     z: 0.5
-    # Confinement radius in blocks, measured from the anchor on the horizontal
-    # plane and vertically.
+    # Confinement radius in blocks, measured from the anchor on the horizontal plane and vertically.
     radius: 16.0
 
   mute:
-    # Command roots blocked while muted, in addition to chat. Compared against
-    # the leading token of a command with the leading slash removed.
+    # Command roots blocked while muted, in addition to chat. Compared against the leading token of a command with the leading slash removed.
     blocked-commands: [msg, tell, w, me, say, r, reply, whisper]
 
   rubberband:
-    # Maximum permitted per-move displacement in blocks before the movement is
-    # reverted to its origin.
+    # Maximum permitted per-move displacement in blocks before the movement is reverted to its origin.
     leash: 3.0
 
 # ==========================================================================
 # Notification routing.
 # --------------------------------------------------------------------------
-# The @notify(<channel>...) annotation delivers a sanction summary to the named
-# channels. Each channel has a type: STAFF broadcasts in-game to holders of a
-# permission; CONSOLE writes to the server console; LOG writes to the plugin
-# logger; WEBHOOK posts plain text to an HTTP endpoint. A @notify naming an
-# undefined channel is reported once and skipped rather than failing.
+# The @notify(<channel>...) annotation delivers a sanction summary to the named channels. Each channel has a type: STAFF broadcasts in-game to holders of a permission; CONSOLE writes to the server console; LOG writes to the plugin logger; WEBHOOK posts plain text to an HTTP endpoint. A @notify naming an undefined channel is reported once and skipped rather than failing.
 # ==========================================================================
 notify:
-  # Channels used when a caller requests notification without naming channels.
-  # Reserved for policy-driven notification; explicit @notify channels override.
+  # Channels used when a caller requests notification without naming channels. Reserved for policy-driven notification; explicit @notify channels override.
   default-channels: [staff]
 
   channels:
@@ -320,22 +301,19 @@ notify:
 # ==========================================================================
 # Automaton language (ALAM) safety posture.
 # --------------------------------------------------------------------------
-# Definitions in <data>/alam/*.alam bind rules to atomic events. A rule fires
-# only when its guard passes and its automaton has not saturated the throttle.
-# An automaton that is not armed evaluates in forced dry-run: it resolves and
-# reports but applies no effect. Automation is bounded by the system actor's
-# permission set and can never exceed a manual command.
+# Definitions in <data>/alam/*.alam bind rules to atomic events. A rule fires only when its guard passes and its automaton has not saturated the throttle. An automaton that is not armed evaluates in forced dry-run: it resolves and reports but applies no effect. Automation is bounded by the system actor's permission set and can never exceed a manual command.
 # ==========================================================================
 alam:
   # Arm every automaton for live effect. Leave false and arm individually.
   armed: false
   # Individually armed automaton names.
   armed-automata: []
+  # Staff immunity. An armed automaton applies no effect to a target whose last known rank is this one or senior to it: the firing is evaluated in dry-run and reported to staff on the default notification channels, at most once a minute per rule and target, and takes no unit of the throttle. An empty value covers every rank of ranks.entries; 'none' switches the immunity off. The rank is the one recorded at the target's last join or last staff command, so a rank granted during a session takes effect after either.
+  immune-from: ""
   throttle:
     # Maximum firings per automaton per minute before it self-mutes.
     per-minute: 30
-    # Breaker cooldown in seconds. Zero holds the breaker open until an
-    # explicit '/alam rearm'.
+    # Breaker cooldown in seconds. Zero holds the breaker open until an explicit '/alam rearm'.
     cooldown-seconds: 300
   system:
     # Staff-attribution name recorded on automatically issued sanctions.
@@ -358,22 +336,14 @@ alam:
 # ==========================================================================
 # Web management panel (Hive).
 # --------------------------------------------------------------------------
-# A registry-style navigator over a read-only projection of the authoritative
-# store. Disabled by default and bound to loopback. Access is gated by opaque
-# tokens mapped to a role: 'read' navigates; 'write' additionally performs
-# actions (lift, appeal accept/deny), which route through the same engine and
-# audit as a manual command. Change the tokens before enabling.
+# A registry-style navigator over a read-only projection of the authoritative store. Disabled by default and bound to loopback. Access is gated by opaque tokens mapped to a role: 'read' navigates; 'write' additionally performs actions (lift, appeal accept/deny), which route through the same engine and audit as a manual command. Change the tokens before enabling.
 # ==========================================================================
 web:
   enabled: true
   bind: 127.0.0.1
   port: 8787
 
-  # Each token maps to a named operator and a role. The name is recorded
-  # against every action the session performs, so a panel action is
-  # attributable to a person rather than to a permission class. A token
-  # without a name is accepted and reported at boot, but its actions are
-  # attributed to the role alone.
+  # Each token maps to a named operator and a role. The name is recorded against every action the session performs, so a panel action is attributable to a person rather than to a permission class. A token without a name is accepted and reported at boot, but its actions are attributed to the role alone.
   tokens:
     - token: "change-me-read"
       name: "auditor"
@@ -382,10 +352,7 @@ web:
       name: "duty-officer"
       role: write
 
-  # Permitted request origins for mutating endpoints. An empty list admits
-  # same-origin requests only, which is correct for a directly-served panel.
-  # Add an entry when the panel is served through a reverse proxy under a
-  # different origin.
+  # Permitted request origins for mutating endpoints. An empty list admits same-origin requests only, which is correct for a directly-served panel. Add an entry when the panel is served through a reverse proxy under a different origin.
   allowed-origins: []
 
   login:
@@ -399,13 +366,7 @@ web:
 # ==========================================================================
 # Chat transcript capture.
 # --------------------------------------------------------------------------
-# A bounded ring of recent chat lines is retained per player and a snapshot is
-# persisted with a sanction when requested. Every value below caps memory and
-# neutralises abuse: 'per-player' bounds ring depth, 'max-message-length'
-# truncates each stored line, 'max-tracked' bounds the number of players held in
-# memory, and 'retention-grace' bounds how long a departed player's ring is kept.
-# Mode ANNOTATION captures only for a sanction carrying @transcript; mode ALWAYS
-# additionally captures for connection-blocking and behavioural sanctions.
+# A bounded ring of recent chat lines is retained per player and a snapshot is persisted with a sanction when requested. Every value below caps memory and neutralises abuse: 'per-player' bounds ring depth, 'max-message-length' truncates each stored line, 'max-tracked' bounds the number of players held in memory, and 'retention-grace' bounds how long a departed player's ring is kept. Mode ANNOTATION captures only for a sanction carrying @transcript; mode ALWAYS additionally captures for connection-blocking and behavioural sanctions.
 # ==========================================================================
 chat-history:
   enabled: true

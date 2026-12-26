@@ -6,15 +6,9 @@ import org.synergyst.minutiae.log.KernelLogger;
 /**
  * Immutable fingerprint subsystem configuration.
  *
- * <p>Weights are held in an array indexed by {@link SignalType#code()} for
- * constant-time lookup during capture. A weight absent from configuration falls
- * back to the type's declared default; a negative configured weight is rejected.
+ * <p>Weights are held in an array indexed by {@link SignalType#code()} for constant-time lookup during capture. A weight absent from configuration falls back to the type's declared default; a negative configured weight is rejected.
  *
- * <p>The assessment timeout bounds the time a connecting login waits for its
- * evasion assessment. The assessment joins storage queries on the asynchronous
- * pre-login thread, which is the accepted pattern for that event, but the join
- * is bounded so that a slow backend degrades to an unscored login rather than a
- * stalled one.
+ * <p>The assessment timeout bounds the time a connecting login waits for its evasion assessment. The assessment joins storage queries on the asynchronous pre-login thread, which is the accepted pattern for that event, but the join is bounded so that a slow backend degrades to an unscored login rather than a stalled one.
  *
  * @param enabled         master switch for capture and scoring
  * @param weights         capture weights indexed by signal type code
@@ -23,8 +17,7 @@ import org.synergyst.minutiae.log.KernelLogger;
 public record FingerprintConfig(boolean enabled, double[] weights, long assessTimeoutMs) {
 
     /**
-     * Materialises configuration from a section, applying defaults for absent
-     * values.
+     * Materialises configuration from a section, applying defaults for absent values.
      *
      * @param section the {@code fingerprint} section, or null for all-defaults
      * @param log     diagnostic logger

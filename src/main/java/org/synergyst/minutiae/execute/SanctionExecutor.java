@@ -1,139 +1,96 @@
 package org.synergyst.minutiae.execute;
 
-import com.destroystokyo.paper.profile.PlayerProfile;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.synergyst.minutiae.annotation.AnnotationRegistry;
-import org.synergyst.minutiae.annotation.RawAnnotation;
-import org.synergyst.minutiae.behaviour.Behaviour;
-import org.synergyst.minutiae.behaviour.BehaviourEffects;
-import org.synergyst.minutiae.behaviour.BehaviourManager;
-import org.synergyst.minutiae.command.RecentIds;
-import org.synergyst.minutiae.fingerprint.CaptureArrays;
-import org.synergyst.minutiae.fingerprint.FingerprintService;
 import org.synergyst.minutiae.log.KernelLogger;
 import org.synergyst.minutiae.measure.Measure;
 import org.synergyst.minutiae.message.Arg;
 import org.synergyst.minutiae.message.MessageKey;
-import org.synergyst.minutiae.message.MessageService;
-import org.synergyst.minutiae.message.ReasonData;
-import org.synergyst.minutiae.net.NetworkBus;
-import org.synergyst.minutiae.net.ServerIdentity;
-import org.synergyst.minutiae.notify.NotificationService;
-import org.synergyst.minutiae.preference.PreferenceService;
-import org.synergyst.minutiae.rank.RankConfig;
 import org.synergyst.minutiae.resolve.ResolvedSanction;
-import org.synergyst.minutiae.storage.*;
+import org.synergyst.minutiae.storage.Precedent;
+import org.synergyst.minutiae.storage.Storage;
 import org.synergyst.minutiae.time.DurationSpec;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
- * Applies resolved sanctions: resolves the target account, routes amend and
- * joinder requests, consults precedent (rule-scoped or joinder-chain-scoped),
- * evaluates the warn-first gate, computes probation-aware escalation, persists
- * the record, captures fingerprint signals, activates lapsed stays, applies the
- * enforcement mechanism, reports, announces, propagates across the network, and
- * dispatches notifications.
+ * Orchestrates the issuance and amendment of resolved sanctions.
  *
- * <h2>Target resolution</h2>
- * <p>The target token is resolved to an account without any blocking call on
- * the server main thread. The main-thread fast path consults the online set and
- * the platform's offline-player cache. On a miss the resolution moves to the
- * asynchronous scheduler, which queries the username history and, only as a
- * last resort, the platform's authoritative resolver, whose remote lookup would
- * otherwise stall the tick.
+ * <p>An issuance resolves the target through {@link TargetResolver}, refuses a repeat of a recent sanction under the same rule, consults precedent (rule-scoped, or chain-scoped for a joinder), evaluates the warn-first gate, obtains the term from {@link DurationCalculator}, has {@link SanctionRecorder} persist the record with its signals, case note, evidence, transcript, and decision trace, activates lapsed stays and suspended sentences, and hands the persisted outcome to {@link MechanismApplier} and {@link IssuanceReporter}. An amendment mutates an existing record and reconciles its in-session effects. The executor owns the order of these steps and the decisions between them; each collaborator owns one concern and knows nothing of the others.
+ *
+ * <h2>Repeated sanctions</h2>
+ * <p>A free-standing sanction is refused while an earlier, unlifted sanction of the same subject under the same primary rule was issued within the repeat window. A sanction joined under an existing case and an amendment are deliberate continuations and are not compared. The comparison and the insertion are separate storage operations, so two issuances racing within milliseconds can both pass; the refusal guards against two actors reacting to one act, not against a race.
+ *
+ * <h2>Appended terms</h2>
+ * <p>A consecutive sanction is in force from issuance like any other; what moves is its end. Its term begins where the latest term of the same measure the subject is under ends, and that start is persisted so that an early end of the preceding term can move it.
  *
  * <h2>Threading</h2>
- * <p>Rank attribution is resolved on the calling thread, before any hand-off,
- * because it inspects live permissions for player issuers. All persistence
- * occurs on the asynchronous scheduler; player-facing effects and reporting are
- * marshalled to the server main thread.
+ * <p>Rank attribution is resolved on the calling thread, before any hand-off, because it inspects live permissions for player issuers. All persistence occurs on the asynchronous scheduler; mechanism, reporting, and observer callbacks are marshalled to the server main thread.
  *
  * <h2>Localisation</h2>
- * <p>Every measure shown to a player or staff member is rendered through the
- * rich {@code measure} argument, so broadcasts and notifications display each
- * recipient's localised measure name. Persisted fields retain canonical raw
- * forms, since a stored string cannot be re-localised per viewer.
+ * <p>Persisted fields retain canonical raw forms, since a stored string cannot be re-localised per viewer; every displayed form is produced by the collaborators per recipient.
  */
 public final class SanctionExecutor {
 
-    private static final DateTimeFormatter WHEN =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
-
-    /** A resolved target account and its display name. */
-    private record TargetRef(UUID uuid, String name) {
+    /** One issuance attempt: what is issued, to whom, on whose behalf, and who learns the outcome. */
+    private record Request(ResolvedSanction r, TargetRef target, CommandSender issuer, String staff, String rankId,
+                           IssueObserver observer) {
     }
 
     private final KernelLogger log;
     private final Storage storage;
-    private final AnnotationRegistry annotations;
-    private final FingerprintService fingerprint;
-    private final MessageService messages;
-    private final BehaviourManager behaviourManager;
-    private final BehaviourEffects behaviourEffects;
-    private final NotificationService notifications;
-    private final PreferenceService preferences;
-    private final BroadcastConfig broadcast;
-    private final EscalationConfig escalationConfig;
-    private final org.synergyst.minutiae.chat.ChatHistoryService chatHistory;
-    private final NetworkBus network;
-    private final ServerIdentity identity;
-    private final RankConfig ranks;
-    private final RecentIds recentIds;
+    private final TargetResolver targets;
+    private final DurationCalculator calculator;
+    private final MechanismApplier mechanism;
+    private final IssuanceReporter reporter;
+    private final SanctionRecorder recorder;
+    private final LongSupplier repeatWindowMs;
+    private final Supplier<CosignConfig> cosign;
     private final JavaPlugin plugin;
 
+    /**
+     * Creates the executor.
+     *
+     * @param log            diagnostic logger
+     * @param storage        persistence backend, for the reads an issuance depends on, for activations, and for amendments
+     * @param targets        target resolution
+     * @param calculator     term computation
+     * @param mechanism      enforcement mechanism
+     * @param reporter       outcome reporting
+     * @param recorder       assembly and persistence of the issued record
+     * @param repeatWindowMs supplies the span within which a second sanction of one subject under one rule is refused, in milliseconds; zero for none
+     * @param cosign         supplies the policy deciding which sanctions await a second signature
+     * @param plugin         owning plugin, for main-thread scheduling
+     */
     public SanctionExecutor(final KernelLogger log,
                             final Storage storage,
-                            final AnnotationRegistry annotations,
-                            final FingerprintService fingerprint,
-                            final MessageService messages,
-                            final BehaviourManager behaviourManager,
-                            final BehaviourEffects behaviourEffects,
-                            final NotificationService notifications,
-                            final PreferenceService preferences,
-                            final BroadcastConfig broadcast,
-                            final EscalationConfig escalationConfig,
-                            final org.synergyst.minutiae.chat.ChatHistoryService chatHistory,
-                            final NetworkBus network,
-                            final ServerIdentity identity,
-                            final RankConfig ranks,
-                            final RecentIds recentIds,
+                            final TargetResolver targets,
+                            final DurationCalculator calculator,
+                            final MechanismApplier mechanism,
+                            final IssuanceReporter reporter,
+                            final SanctionRecorder recorder,
+                            final LongSupplier repeatWindowMs,
+                            final Supplier<CosignConfig> cosign,
                             final JavaPlugin plugin) {
         this.log = log;
         this.storage = storage;
-        this.annotations = annotations;
-        this.fingerprint = fingerprint;
-        this.messages = messages;
-        this.behaviourManager = behaviourManager;
-        this.behaviourEffects = behaviourEffects;
-        this.notifications = notifications;
-        this.preferences = preferences;
-        this.broadcast = broadcast;
-        this.escalationConfig = escalationConfig;
-        this.chatHistory = chatHistory;
-        this.network = network;
-        this.identity = identity;
-        this.ranks = ranks;
-        this.recentIds = recentIds;
+        this.targets = targets;
+        this.calculator = calculator;
+        this.mechanism = mechanism;
+        this.reporter = reporter;
+        this.recorder = recorder;
+        this.repeatWindowMs = repeatWindowMs;
+        this.cosign = cosign;
         this.plugin = plugin;
     }
 
     /**
      * Receiver of the terminal outcome of one issuance attempt.
      *
-     * <p>The executor knows nothing of what caused an issuance, so an
-     * originating subsystem supplies an observer to correlate the outcome with
-     * its own record. Exactly one method is invoked per attempt. Both are
-     * invoked on the server main thread.
+     * <p>The executor knows nothing of what caused an issuance, so an originating subsystem supplies an observer to correlate the outcome with its own record. Exactly one method is invoked per attempt. Both are invoked on the server main thread.
      */
     public interface IssueObserver {
 
@@ -175,165 +132,53 @@ public final class SanctionExecutor {
     }
 
     /**
-     * Executes a resolved sanction on behalf of an issuer, reporting the terminal
-     * outcome to an observer.
+     * Executes a resolved sanction on behalf of an issuer, reporting the terminal outcome to an observer.
      *
      * @param r        the resolved sanction
      * @param issuer   the command sender
      * @param observer receives the outcome
      */
-    public void execute(final ResolvedSanction r, final CommandSender issuer,
-                        final IssueObserver observer) {
+    public void execute(final ResolvedSanction r, final CommandSender issuer, final IssueObserver observer) {
         if (r.amendId() != 0L) {
             amend(r, issuer);
             return;
         }
-        // Rank attribution inspects live permissions and must be evaluated on the
-        // calling thread, before the asynchronous hand-off below.
-        final String rankId = ranks.resolve(issuer);
-        final String staff = r.attributedStaff() != null ? r.attributedStaff() : issuer.getName();
+        // Rank attribution inspects live permissions and must be evaluated on the calling thread, before the asynchronous hand-off below.
+        final String rankId = reporter.rankOf(issuer);
+        final String staff = r.attribution().staff() != null ? r.attribution().staff() : issuer.getName();
 
-        resolveTarget(r.target()).whenComplete((target, err) -> {
+        targets.resolve(r.target()).whenComplete((target, err) -> {
             if (err != null) {
-                final String message = rootMessage(err);
-                runMain(() -> {
-                    messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
-                            Arg.s("error", message));
-                    observer.onRejected(message);
-                });
+                fail(issuer, observer, err);
                 return;
             }
             if (target == null) {
                 runMain(() -> {
-                    messages.send(issuer, MessageKey.ERROR_UNKNOWN_TARGET,
-                            Arg.s("target", r.target()));
+                    reporter.reply(issuer, MessageKey.ERROR_UNKNOWN_TARGET, Arg.s("target", r.target()));
                     observer.onRejected("unknown target " + r.target());
                 });
                 return;
             }
+            final Request q = new Request(r, target, issuer, staff, rankId, observer);
             if (r.weaveParent() == 0L) {
-                dispatch(r, target, issuer, staff, rankId, observer);
+                dispatch(q);
                 return;
             }
             storage.findSanction(r.weaveParent()).whenComplete((parent, perr) -> {
                 if (perr != null) {
-                    final String message = rootMessage(perr);
-                    runMain(() -> {
-                        messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
-                                Arg.s("error", message));
-                        observer.onRejected(message);
-                    });
+                    fail(issuer, observer, perr);
                     return;
                 }
                 if (parent == null) {
                     runMain(() -> {
-                        messages.send(issuer, MessageKey.ERROR_WEAVE_PARENT_NOT_FOUND,
-                                Arg.n("id", r.weaveParent()));
+                        reporter.reply(issuer, MessageKey.ERROR_WEAVE_PARENT_NOT_FOUND, Arg.n("id", r.weaveParent()));
                         observer.onRejected("weave parent #" + r.weaveParent() + " not found");
                     });
                     return;
                 }
-                dispatch(r, target, issuer, staff, rankId, observer);
+                dispatch(q);
             });
         });
-    }
-
-    // ----------------------------------------------------------------------
-    // Target resolution
-    // ----------------------------------------------------------------------
-
-    /**
-     * Resolves a target token to an account without blocking the main thread.
-     *
-     * @param token the target token
-     * @return a stage yielding the target, or null when no account resolves
-     */
-    private CompletableFuture<TargetRef> resolveTarget(final String token) {
-        if (plugin.getServer().isPrimaryThread()) {
-            final Player online = plugin.getServer().getPlayerExact(token);
-            if (online != null) {
-                return CompletableFuture.completedFuture(
-                        new TargetRef(online.getUniqueId(), online.getName()));
-            }
-            final OfflinePlayer cached = plugin.getServer().getOfflinePlayerIfCached(token);
-            if (cached != null) {
-                return CompletableFuture.completedFuture(new TargetRef(cached.getUniqueId(),
-                        cached.getName() != null ? cached.getName() : token));
-            }
-        }
-        return storage.resolveUuidByName(token).thenApply(uuid -> {
-            if (uuid != null) {
-                try {
-                    return new TargetRef(UUID.fromString(uuid), token);
-                } catch (final IllegalArgumentException malformed) {
-                    log.warn("enforce", "malformed persisted uuid '%s' for name '%s'", uuid, token);
-                }
-            }
-            if (token.isEmpty() || token.length() > 16) {
-                return null;
-            }
-            if (!plugin.getServer().getOnlineMode()) {
-                // An offline-mode server derives every account identity from the
-                // name as presented, so a never-seen name still denotes exactly
-                // one account: the one that name would receive on first join.
-                return new TargetRef(UUID.nameUUIDFromBytes(
-                        ("OfflinePlayer:" + token).getBytes(StandardCharsets.UTF_8)), token);
-            }
-            // The authoritative resolver performs a remote lookup; this runs on a
-            // scheduler thread and therefore never stalls a tick. A name with no
-            // account yields an incomplete profile and is reported as unknown
-            // rather than fabricated into an account.
-            final PlayerProfile profile = plugin.getServer().createProfile(token);
-            if (!profile.complete(false) || profile.getId() == null) {
-                return null;
-            }
-            return new TargetRef(profile.getId(),
-                    profile.getName() != null ? profile.getName() : token);
-        });
-    }
-
-    /**
-     * Base-duration and ladder-index inputs to a decision trace.
-     *
-     * @param ladderIndex escalation rung selected, or {@code -1} when none
-     * @param baseMs      base duration in milliseconds before the tariff floor,
-     *                    {@code -1} for permanent, {@code 0} for none
-     */
-    private record TraceBase(int ladderIndex, long baseMs) {
-    }
-
-    /**
-     * Recomputes the escalation base and selected ladder index for the decision
-     * trace, mirroring the duration derivation without applying the tariff floor.
-     *
-     * @param r         the resolved sanction
-     * @param measure   the effective measure
-     * @param precedent the consulted precedent
-     * @return the trace base inputs
-     */
-    private TraceBase traceBase(final ResolvedSanction r, final Measure measure,
-                                final Precedent precedent) {
-        if (measure.temporal() != Measure.Temporal.TEMPORAL) {
-            return new TraceBase(-1, 0L);
-        }
-        final boolean escalating = r.escalate() && !r.durationOverridden()
-                && r.escalation().length > 0;
-        if (escalating) {
-            int index = Math.min(precedent.priorSanctions(), r.escalation().length - 1);
-            if (precedent.inProbation() && escalationConfig.probationStep()) {
-                index = Math.min(precedent.priorSanctions() + 1, r.escalation().length - 1);
-            }
-            DurationSpec b = r.escalation()[index];
-            if (precedent.inProbation() && !escalationConfig.probationStep() && !b.permanent()) {
-                b = new DurationSpec(
-                        Math.round(b.millis() * escalationConfig.probationMultiplier()), false);
-            }
-            return new TraceBase(index, b.permanent() ? -1L : b.millis());
-        }
-        if (r.duration() != null) {
-            return new TraceBase(-1, r.duration().permanent() ? -1L : r.duration().millis());
-        }
-        return new TraceBase(-1, 0L);
     }
 
     // ----------------------------------------------------------------------
@@ -344,553 +189,230 @@ public final class SanctionExecutor {
         final long now = System.currentTimeMillis();
         storage.findSanction(r.amendId()).thenAccept(view -> {
             if (view == null) {
-                runMain(() -> messages.send(issuer, MessageKey.LIFT_NOT_FOUND,
-                        Arg.n("id", r.amendId())));
+                runMain(() -> reporter.reply(issuer, MessageKey.LIFT_NOT_FOUND, Arg.n("id", r.amendId())));
                 return;
             }
+            // An amendment can cut a term to nothing, so it is closed to the subject for the same reason a lift is. The subject is identified by account; the console is exempt.
+            if (SanctionLift.ownSanction(issuer, view, null)) {
+                runMain(() -> reporter.reply(issuer, MessageKey.ERROR_OWN_SANCTION, Arg.n("id", r.amendId())));
+                return;
+            }
+            // An amended term keeps the origin of the original one, so time already spent under the sanction counts toward the new term. For a term appended to another the origin is its recorded start, not the issue time.
             final Long newExpires;
             if (r.durationOverridden() && r.duration() != null) {
-                newExpires = r.duration().permanent() ? 0L : view.issuedAt() + r.duration().millis();
+                newExpires = r.duration().permanent() ? 0L : view.termStart() + r.duration().millis();
             } else {
                 newExpires = null;
             }
-            storage.amendSanction(r.amendId(), r.rule(), r.reason(), newExpires, r.counts(),
-                            issuer.getName(), now)
-                    .whenComplete((result, err) -> runMain(() -> {
-                        if (err != null) {
-                            messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
-                                    Arg.s("error", rootMessage(err)));
-                            log.error("amend", err, "amend failed for sanction #%d", r.amendId());
-                            return;
-                        }
-                        if (!result.found()) {
-                            messages.send(issuer, MessageKey.LIFT_NOT_FOUND,
-                                    Arg.n("id", r.amendId()));
-                            return;
-                        }
-                        reconcileAmend(result, now);
-                        messages.send(issuer, MessageKey.SANCTION_AMENDED,
-                                Arg.n("id", r.amendId()), Arg.s("diff", result.diff()));
-                        log.info("amend", "#%d amended by %s: %s",
-                                r.amendId(), issuer.getName(), result.diff());
-                    }));
+            final ResolvedSanction.Exhibit exhibit = r.attribution().exhibit();
+            // An amendment that demands evidence without stating any is satisfied by a record already on file. The resolver performs no I/O, so the check is made here, before anything is changed.
+            final CompletableFuture<Boolean> onFile = exhibit.due()
+                    ? storage.listEvidence(r.amendId()).thenApply(rows -> !rows.isEmpty())
+                    : CompletableFuture.completedFuture(Boolean.TRUE);
+            // A sanction contested in a pending appeal is not amended: the appeal is decided over the record as it stood when it was filed. The console is exempt, and so is a provisional hold, whose confirmation is itself an amendment: the subject must not be able to block it by appealing. The check and the amendment are separate storage operations; an appeal filed between them is not caught.
+            final CompletableFuture<Long> disputed =
+                    issuer instanceof org.bukkit.command.ConsoleCommandSender || view.provisional() == 1
+                            ? CompletableFuture.completedFuture(0L) : storage.pendingAppeal(r.amendId());
+            disputed.thenCompose(pending -> {
+                if (pending != 0L) {
+                    final long appealId = pending;
+                    runMain(() -> reporter.reply(issuer, MessageKey.ERROR_HOLD,
+                            Arg.n("id", r.amendId()), Arg.n("appeal", appealId)));
+                    return CompletableFuture.<Boolean>completedFuture(null);
+                }
+                return onFile;
+            }).thenCompose(satisfied -> {
+                // A null answer is the refusal already reported.
+                if (satisfied == null) {
+                    return CompletableFuture.<org.synergyst.minutiae.storage.AmendResult>completedFuture(null);
+                }
+                if (!satisfied) {
+                    runMain(() -> reporter.reply(issuer, MessageKey.RESOLVE_EVIDENCE_REQUIRED));
+                    return CompletableFuture.<org.synergyst.minutiae.storage.AmendResult>completedFuture(null);
+                }
+                return storage.amendSanction(r.amendId(), r.rule(), r.reason(), newExpires, r.counts(),
+                        issuer.getName(), now);
+            }).whenComplete((result, err) -> runMain(() -> {
+                if (err != null) {
+                    reporter.reply(issuer, MessageKey.ERROR_ENFORCE_FAILED, Arg.s("error", rootMessage(err)));
+                    log.error("amend", err, "amend failed for sanction #%d", r.amendId());
+                    return;
+                }
+                // A null result is the refusal already reported above.
+                if (result == null) {
+                    return;
+                }
+                if (!result.found()) {
+                    reporter.reply(issuer, MessageKey.LIFT_NOT_FOUND, Arg.n("id", r.amendId()));
+                    return;
+                }
+                mechanism.reconcile(result, now);
+                reporter.amended(issuer, r.amendId(), result);
+                log.info("amend", "#%d amended by %s: %s", r.amendId(), issuer.getName(), result.diff());
+                if (exhibit.url() != null) {
+                    attach(issuer, r.amendId(), exhibit, now);
+                }
+            }));
         }).exceptionally(err -> {
-            runMain(() -> messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
-                    Arg.s("error", rootMessage(err))));
+            runMain(() -> reporter.reply(issuer, MessageKey.ERROR_ENFORCE_FAILED, Arg.s("error", rootMessage(err))));
             return null;
         });
-    }
-
-    private void reconcileAmend(final AmendResult result, final long now) {
-        if (result.behaviourMask() == 0L) {
-            return;
-        }
-        final UUID uuid = UUID.fromString(result.uuid());
-        network.publishBehaviourSync(uuid);
-        final Player online = plugin.getServer().getPlayer(uuid);
-        if (online == null) {
-            return;
-        }
-        storage.activeBehaviours(uuid.toString(), now).whenComplete((rows, err) -> runMain(() -> {
-            if (err != null) {
-                log.error("amend", err, "behaviour reconcile failed for %s", online.getName());
-                return;
-            }
-            behaviourManager.remove(uuid);
-            for (final BehaviourRow row : rows) {
-                behaviourManager.apply(uuid, row.behaviourMask(), row.expiresAt(), row.reason());
-            }
-            behaviourEffects.reconcileConcealment(online, System.currentTimeMillis());
-        }));
     }
 
     // ----------------------------------------------------------------------
     // Fresh issuance
     // ----------------------------------------------------------------------
 
-    private void dispatch(final ResolvedSanction r, final TargetRef target,
-                          final CommandSender issuer, final String staff, final String rankId,
-                          final IssueObserver observer) {
-        final UUID uuid = target.uuid();
+    /** Reads what the issuance depends on (a recent sanction under the rule, precedent, the term to follow) and issues when nothing refuses it. */
+    private void dispatch(final Request q) {
+        final ResolvedSanction r = q.r();
+        final String uuid = q.target().uuid().toString();
         final long now = System.currentTimeMillis();
-        final long issuedAt = now - (r.backdateFor() != null ? r.backdateFor().millis() : 0L);
 
-        final CompletableFuture<Precedent> precedentFuture = r.weaveParent() != 0L
-                ? storage.chainPrecedent(r.weaveParent(), now)
-                : storage.precedent(uuid.toString(), r.rule(), now);
+        // A joined sanction is a deliberate addition to an existing case, so only a free-standing one is compared against recent sanctions under its rule.
+        final long window = repeatWindowMs.getAsLong();
+        final boolean guarded = window > 0L && r.rule() != null && r.weaveParent() == 0L;
+        final CompletableFuture<Long> conflict = guarded
+                ? storage.recentUnderRule(uuid, r.rule(), now - window)
+                : CompletableFuture.completedFuture(0L);
 
-        precedentFuture.thenAccept(precedent -> {
-            final boolean warned = warnGate(r, precedent);
-            final Measure measure = warned ? Measure.WARN : r.measure();
-
-            final DurationSpec fin = finalDuration(r, measure, precedent);
-            final boolean escalated = r.escalate() && !r.durationOverridden()
-                    && r.escalation().length > 0
-                    && measure.temporal() == Measure.Temporal.TEMPORAL;
-            final long expiresAt = expiry(fin, issuedAt, measure);
-            final long behaviourMask = warned ? 0L : behaviourMaskOf(r, measure);
-            final long probationUntil = r.probationFor() != null
-                    ? issuedAt + r.probationFor().millis() : 0L;
-
-            if (r.dryRun()) {
-                final ExecutionOutcome preview = new ExecutionOutcome(-1L, measure, fin, expiresAt,
-                        behaviourMask, precedent.priorSanctions(), escalated, 0, 0,
-                        r.stayFor() != null, !warned && r.suspendFor() != null,
-                        warned, precedent.priorWarnings() + 1, r.warnFirst());
+        conflict.thenCompose(conflictId -> {
+            if (conflictId != 0L) {
+                final long earlier = conflictId;
+                // The refusal is reported for a dry run as well, so a preview never promises a sanction the live command would not issue.
                 runMain(() -> {
-                    renderPreview(issuer, r, target, preview, issuedAt, staff);
-                    observer.onIssued(-1L, true);
+                    reporter.reply(q.issuer(), MessageKey.ERROR_DOUBLE_JEOPARDY,
+                            Arg.n("id", earlier), Arg.s("rule", r.rule()));
+                    q.observer().onRejected("sanction #" + earlier + " under " + r.rule() + " lies within the repeat window");
                 });
-                return;
+                return CompletableFuture.<Void>completedFuture(null);
             }
-
-            final boolean stayed = r.stayFor() != null;
-            final boolean suspended = !warned && r.suspendFor() != null;
-            final long stayUntil = stayed ? now + r.stayFor().millis() : 0L;
-            final long suspendUntil = suspended ? issuedAt + r.suspendFor().millis() : 0L;
-            final long decayAt = r.decayFor() != null ? issuedAt + r.decayFor().millis() : 0L;
-            final long expungeAt = r.expungeFor() != null ? issuedAt + r.expungeFor().millis() : 0L;
-            final long reviewAt = r.reviewFor() != null ? issuedAt + r.reviewFor().millis() : 0L;
-            final int active = activeFlag(measure, stayed, suspended);
-
-            final SanctionRow row = new SanctionRow(
-                    uuid.toString(), r.layoutKey(), r.rule(), r.reason(),
-                    issuedAt, expiresAt, staff, renderAnnotations(r), active,
-                    measure.name(), stayed ? 1 : 0, stayUntil, r.link(),
-                    behaviourMask, r.provisional() ? 1 : 0, decayAt, r.appealable() ? 1 : 0,
-                    r.weaveParent(), probationUntil, target.name(), identity.id(),
-                    suspended ? 1 : 0, suspendUntil, expungeAt, reviewAt);
-
-            final ExecutionOutcome base = new ExecutionOutcome(-1L, measure, fin, expiresAt,
-                    behaviourMask, precedent.priorSanctions(), escalated, 0, 0, stayed,
-                    suspended, warned, precedent.priorWarnings() + 1, r.warnFirst());
-
-            final boolean wantTranscript = chatHistory.shouldCapture(
-                    r.explicit().containsKey("transcript"),
-                    measure.blocksConnection() || behaviourMask != 0L);
-            final org.synergyst.minutiae.chat.ChatSnapshot transcript =
-                    wantTranscript ? chatHistory.snapshot(uuid)
-                            : org.synergyst.minutiae.chat.ChatSnapshot.EMPTY;
-
-            final TraceBase traceBase = traceBase(r, measure, precedent);
-            final long finalMs = fin.permanent() ? -1L : fin.millis();
-
-            storage.recordUsername(uuid.toString(), target.name(), now)
-                    .exceptionally(err -> null);
-
-            storage.persistSanction(row, r.counts())
-                    .thenCompose(id -> {
-                        final CaptureArrays capture = measure.blocksConnection()
-                                ? fingerprint.capture(uuid)
-                                : new CaptureArrays(new int[0], new String[0], new double[0]);
-                        final CompletableFuture<Void> signals = capture.size() == 0
-                                ? CompletableFuture.completedFuture(null)
-                                : storage.persistSignals(id, capture.types(),
-                                capture.values(), capture.weights());
-                        return signals
-                                .thenCompose(ignored -> noteStage(id, uuid, staff, r, now))
-                                .thenCompose(ignored -> chatHistory.persist(id, transcript))
-                                .thenCompose(ignored -> storage.persistTrace(new SanctionTraceRow(
-                                        id, precedent.priorSanctions(), precedent.priorWarnings(),
-                                        precedent.inProbation(), escalated, traceBase.ladderIndex(),
-                                        traceBase.baseMs(), finalMs, warned)))
-                                .thenCompose(ignored -> storage.activateStays(uuid.toString(), now))
-                                .thenCompose(act -> storage.activateSuspended(
-                                                uuid.toString(), r.rule(), now)
-                                        .thenApply(sact -> withId(base, id, act, sact)));
-                    })
-                    .whenComplete((outcome, err) -> runMain(() -> {
-                        if (err != null) {
-                            final String message = rootMessage(err);
-                            messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED,
-                                    Arg.s("error", message));
-                            log.error("enforce", err, "sanction execution failed for %s",
-                                    target.name());
-                            observer.onRejected(message);
-                            return;
-                        }
-                        recentIds.recordSanction(outcome.banId(), uuid);
-                        applyMechanism(uuid, target.name(), r, outcome);
-                        propagate(r, outcome, uuid);
-                        report(issuer, r, target, outcome, issuedAt, staff);
-                        announce(r, target, outcome, staff, rankId, issuedAt);
-                        dispatchNotifications(r, target, outcome, staff, rankId);
-                        observer.onIssued(outcome.banId(), false);
-                        log.info("enforce", "%s -> %s [%s] rule=%s by=%s id=%d%s%s",
-                                target.name(), outcome.effectiveMeasure(),
-                                outcome.finalDuration().format(),
-                                r.rule() != null ? r.rule() : "-", staff, outcome.banId(),
-                                outcome.warned() ? " (warning)" : "",
-                                r.weaveParent() != 0L ? " woven=#" + r.weaveParent() : "");
-                    }));
-        }).exceptionally(err -> {
-            final String message = rootMessage(err);
-            runMain(() -> {
-                messages.send(issuer, MessageKey.ERROR_ENFORCE_FAILED, Arg.s("error", message));
-                observer.onRejected(message);
+            final CompletableFuture<Precedent> precedent = r.weaveParent() != 0L
+                    ? storage.chainPrecedent(r.weaveParent(), now)
+                    : storage.precedent(uuid, r.rule(), now);
+            return precedent.thenCompose(found -> {
+                final boolean warned = warnGate(r, found);
+                final Measure measure = warned ? Measure.WARN : r.measure();
+                // Only a temporal term can be appended; an offence downgraded to a warning has no term at all.
+                final boolean appended = r.flags().consecutive() && measure.temporal() == Measure.Temporal.TEMPORAL;
+                final CompletableFuture<Long> preceding = appended
+                        ? storage.latestExpiry(uuid, measure.name(), now)
+                        : CompletableFuture.completedFuture(0L);
+                return preceding.thenAccept(until -> issue(q, found, warned, measure, until, now));
             });
+        }).exceptionally(err -> {
+            fail(q.issuer(), q.observer(), err);
             return null;
         });
     }
 
-    /**
-     * Publishes the network directives a persisted sanction requires: a remote
-     * kick for a non-shadowed connection-blocking measure, and a behavioural
-     * reconciliation for any behavioural mask. A stayed, suspended, or
-     * warn-downgraded sanction applied no effect and propagates nothing; the bus
-     * of a standalone deployment absorbs both calls as no-ops.
-     */
-    private void propagate(final ResolvedSanction r, final ExecutionOutcome outcome,
-                           final UUID uuid) {
-        if (outcome.stayed() || outcome.suspended() || outcome.warned()) {
+    private void issue(final Request q, final Precedent precedent, final boolean warned, final Measure measure,
+                       final long precedingUntil, final long now) {
+        final ResolvedSanction r = q.r();
+        final TargetRef target = q.target();
+        final CommandSender issuer = q.issuer();
+        final String staff = q.staff();
+        final IssueObserver observer = q.observer();
+        final UUID uuid = target.uuid();
+        final ResolvedSanction.Windows w = r.windows();
+        final long issuedAt = now - (w.backdate() != null ? w.backdate().millis() : 0L);
+
+        final DurationCalculator.Term term = calculator.compute(r, measure, precedent);
+        final DurationSpec fin = term.duration();
+        // An appended term runs from the end of the term being followed; every other term runs from the issue time.
+        final long startsAt = DurationCalculator.startsAt(issuedAt, precedingUntil);
+        final long expiresAt = DurationCalculator.expiresAt(fin, startsAt != 0L ? startsAt : issuedAt, measure);
+        final long behaviourMask = warned ? 0L : MechanismApplier.behaviourMaskOf(r, measure);
+        final boolean stayed = w.stay() != null;
+        // A downgraded offence is a plain warning; the suspended sentence belongs to the measure that was not imposed.
+        final boolean suspended = !warned && w.suspend() != null;
+
+        // The heaviest sanctions come into force only on a second signature. The deadline runs from the moment of issuance, not from a backdated issue time; an offence downgraded to a warning demands nothing.
+        final CosignConfig signing = cosign.get();
+        final long cosignUntil = !warned && signing.requires(measure, fin) ? now + signing.windowMs() : 0L;
+
+        final ExecutionOutcome base = new ExecutionOutcome(-1L, measure, fin, expiresAt, startsAt,
+                behaviourMask, precedent.priorSanctions(), term.escalated(), 0, 0, stayed,
+                suspended, cosignUntil != 0L, warned, precedent.priorWarnings() + 1, r.warnFirst());
+
+        if (r.flags().dryRun()) {
+            runMain(() -> {
+                reporter.preview(issuer, r, target, base, issuedAt, staff);
+                observer.onIssued(-1L, true);
+            });
             return;
         }
-        if (outcome.effectiveMeasure().blocksConnection()
-                && !Behaviour.SHADOWED.in(outcome.behaviourMask())) {
-            network.publishKick(uuid, r.reason() != null
-                    ? r.reason() : outcome.effectiveMeasure().name());
-        }
-        if (outcome.behaviourMask() != 0L) {
-            network.publishBehaviourSync(uuid);
-        }
-    }
 
-    // ----------------------------------------------------------------------
-    // Gate and duration
-    // ----------------------------------------------------------------------
+        targets.remember(target);
 
-    private boolean warnGate(final ResolvedSanction r, final Precedent precedent) {
-        return r.warnFirst() > 0
-                && !r.now()
-                && r.measure() != Measure.WARN
-                && precedent.priorWarnings() < r.warnFirst();
-    }
-
-    private DurationSpec finalDuration(final ResolvedSanction r, final Measure measure,
-                                       final Precedent precedent) {
-        return switch (measure.temporal()) {
-            case PERMANENT -> DurationSpec.PERMANENT;
-            case INSTANTANEOUS -> DurationSpec.ZERO;
-            case TEMPORAL -> {
-                DurationSpec base;
-                final boolean escalating = r.escalate() && !r.durationOverridden()
-                        && r.escalation().length > 0;
-                if (escalating) {
-                    int index = Math.min(precedent.priorSanctions(), r.escalation().length - 1);
-                    // Recidivism within an active probation window aggravates the
-                    // outcome: it advances the ladder by an extra rung, or, in
-                    // multiplier mode, scales the selected rung.
-                    if (precedent.inProbation() && escalationConfig.probationStep()) {
-                        index = Math.min(precedent.priorSanctions() + 1,
-                                r.escalation().length - 1);
+        recorder.persist(new SanctionRecorder.Draft(r, target, base, term, precedent, staff, issuer.getName(),
+                        q.rankId(), issuedAt, cosignUntil, now))
+                // The activations follow the record: a sanction that failed to persist must not bring deferred ones into force.
+                .thenCompose(id -> storage.activateStays(uuid.toString(), now)
+                        .thenCompose(act -> storage.activateSuspended(uuid.toString(), r.rule(), now)
+                                .thenApply(sact -> withId(base, id, act, sact))))
+                .whenComplete((outcome, err) -> runMain(() -> {
+                    if (err != null) {
+                        final String message = rootMessage(err);
+                        reporter.reply(issuer, MessageKey.ERROR_ENFORCE_FAILED, Arg.s("error", message));
+                        log.error("enforce", err, "sanction execution failed for %s", target.name());
+                        observer.onRejected(message);
+                        return;
                     }
-                    base = r.escalation()[index];
-                    if (precedent.inProbation() && !escalationConfig.probationStep()
-                            && !base.permanent()) {
-                        final long scaled = Math.round(
-                                base.millis() * escalationConfig.probationMultiplier());
-                        base = new DurationSpec(scaled, false);
-                    }
-                } else {
-                    base = r.duration();
-                }
-                if (r.tariffFor() != null && !base.permanent()
-                        && base.millis() < r.tariffFor().millis()) {
-                    base = r.tariffFor();
-                }
-                yield base;
-            }
-        };
-    }
-
-    private long expiry(final DurationSpec fin, final long issuedAt, final Measure m) {
-        if (fin.permanent() || m.temporal() == Measure.Temporal.INSTANTANEOUS) {
-            return 0L;
-        }
-        return issuedAt + fin.millis();
-    }
-
-    private int activeFlag(final Measure m, final boolean stayed, final boolean suspended) {
-        if (stayed || suspended || m.temporal() == Measure.Temporal.INSTANTANEOUS) {
-            return 0;
-        }
-        return 1;
-    }
-
-    private long behaviourMaskOf(final ResolvedSanction r, final Measure measure) {
-        long mask = 0L;
-        switch (measure) {
-            case MUTE -> mask |= Behaviour.MUTED.bit();
-            case QUARANTINE -> mask |= Behaviour.QUARANTINED.bit();
-            default -> {
-            }
-        }
-        if (r.explicit().containsKey("shadow")) {
-            mask |= Behaviour.SHADOWED.bit();
-        }
-        if (r.explicit().containsKey("ghost")) {
-            mask |= Behaviour.GHOSTED.bit();
-        }
-        if (r.explicit().containsKey("rubberband")) {
-            mask |= Behaviour.RUBBERBAND.bit();
-        }
-        return mask;
-    }
-
-    // ----------------------------------------------------------------------
-    // Mechanism
-    // ----------------------------------------------------------------------
-
-    private void applyMechanism(final UUID uuid, final String targetName,
-                                final ResolvedSanction r, final ExecutionOutcome outcome) {
-        if (outcome.stayed() || outcome.suspended()) {
-            return;
-        }
-        final Measure measure = outcome.effectiveMeasure();
-        final long mask = outcome.behaviourMask();
-        final boolean shadowed = Behaviour.SHADOWED.in(mask);
-        // The recorded reason keeps the canonical raw fallback, since it is
-        // persisted state; the player-facing fallback is localised per recipient.
-        final String recordedReason = r.reason() != null ? r.reason() : measure.name();
-
-        if (mask != 0L) {
-            behaviourManager.apply(uuid, mask, outcome.expiresAt(), recordedReason);
-        }
-
-        final Player online = plugin.getServer().getPlayer(uuid);
-        switch (measure) {
-            case WARN, CENSURE -> {
-                if (online != null) {
-                    messages.send(online, MessageKey.MECHANISM_WARN,
-                            Arg.s("reason", displayReason(online, r, measure)));
-                }
-            }
-            case KICK -> {
-                if (online != null) {
-                    kick(online, displayReason(online, r, measure));
-                }
-            }
-            case SUSPENSION, CUSTODY -> {
-                if (online != null && !shadowed) {
-                    kick(online, displayReason(online, r, measure));
-                }
-            }
-            case MUTE, QUARANTINE -> {
-            }
-        }
-
-        if (online != null && mask != 0L && !(measure.blocksConnection() && !shadowed)) {
-            behaviourEffects.apply(online, System.currentTimeMillis());
-        }
-    }
-
-    /**
-     * Resolves the player-facing reason of a sanction: the explicit reason when
-     * present, otherwise the measure's display name in the recipient's locale.
-     *
-     * @param recipient the player who will see the reason
-     * @param r         the resolved sanction
-     * @param measure   the effective measure
-     * @return the display reason
-     */
-    private String displayReason(final Player recipient, final ResolvedSanction r,
-                                 final Measure measure) {
-        if (r.reason() != null) {
-            return r.reason();
-        }
-        return messages.plain(recipient, MessageKey.measureKey(measure));
-    }
-
-    private void kick(final Player online, final String reason) {
-        final String tag = messages.localeTagFor(online);
-        online.kick(messages.render(tag, MessageKey.MECHANISM_KICK, Arg.s("reason", reason)));
-    }
-
-    // ----------------------------------------------------------------------
-    // Reporting, broadcast, notification
-    // ----------------------------------------------------------------------
-
-    /**
-     * Builds the reason hover-card data for one recipient. The duration field is
-     * localised to the recipient's locale at construction, since the card data
-     * carries plain strings.
-     */
-    private ReasonData reasonData(final CommandSender to, final ResolvedSanction r,
-                                  final ExecutionOutcome o, final String staff,
-                                  final long issuedAt) {
-        return new ReasonData(
-                r.reason(),
-                o.effectiveMeasure().name(),
-                r.rule() != null ? r.rule() : "-",
-                messages.durationText(messages.localeTagFor(to), o.finalDuration()),
-                staff,
-                WHEN.format(Instant.ofEpochMilli(issuedAt)));
-    }
-
-    private void renderPreview(final CommandSender to, final ResolvedSanction r,
-                               final TargetRef target, final ExecutionOutcome o,
-                               final long issuedAt, final String staff) {
-        messages.send(to, MessageKey.SANCTION_DRY_RUN);
-        verboseLines(to, r, target, o, issuedAt, staff);
-        messages.send(to, MessageKey.SANCTION_DRY_RUN_FOOTER);
-    }
-
-    private void report(final CommandSender to, final ResolvedSanction r, final TargetRef target,
-                        final ExecutionOutcome o, final long issuedAt, final String staff) {
-        if (!preferences.isVerbose(to)) {
-            messages.send(to, MessageKey.SANCTION_COMPACT,
-                    Arg.s("target", target.name()),
-                    Arg.measure(o.effectiveMeasure().name()),
-                    Arg.duration(o.finalDuration()),
-                    Arg.reason(reasonData(to, r, o, staff, issuedAt)));
-            return;
-        }
-        if (o.warned()) {
-            messages.send(to, MessageKey.SANCTION_WARNING);
-        } else if (o.suspended()) {
-            messages.send(to, MessageKey.SANCTION_SUSPENDED);
-        } else {
-            messages.send(to, o.stayed() ? MessageKey.SANCTION_STAYED : MessageKey.SANCTION_APPLIED);
-        }
-        verboseLines(to, r, target, o, issuedAt, staff);
-        if (o.staysActivated() > 0) {
-            messages.send(to, MessageKey.LINE_STAYS_ACTIVATED, Arg.n("count", o.staysActivated()));
-        }
-        if (o.suspendedActivated() > 0) {
-            messages.send(to, MessageKey.LINE_SUSPENDED_ACTIVATED,
-                    Arg.n("count", o.suspendedActivated()));
-        }
-        messages.send(to, MessageKey.LINE_ID, Arg.n("id", o.banId()));
-    }
-
-    private void verboseLines(final CommandSender to, final ResolvedSanction r,
-                              final TargetRef target, final ExecutionOutcome o,
-                              final long issuedAt, final String staff) {
-        messages.send(to, MessageKey.LINE_TARGET, Arg.s("target", target.name()));
-        messages.send(to, MessageKey.LINE_MEASURE, Arg.measure(o.effectiveMeasure().name()));
-        messages.send(to, MessageKey.LINE_LAYOUT,
-                Arg.s("layout", r.layoutKey() != null ? "::" + r.layoutKey()
-                        : messages.plain(to, MessageKey.SANCTION_LAYOUT_MANUAL)));
-        messages.send(to, MessageKey.LINE_RULE, Arg.s("rule", ruleWithCounts(r)));
-        messages.send(to, MessageKey.LINE_REASON, Arg.reason(reasonData(to, r, o, staff, issuedAt)));
-        if (o.warned()) {
-            messages.send(to, MessageKey.LINE_WARNING,
-                    Arg.n("count", o.warningNumber()), Arg.n("required", o.warnRequired()));
-        } else if (o.escalated()) {
-            messages.send(to, MessageKey.LINE_DURATION_ESCALATED,
-                    Arg.duration(o.finalDuration()), Arg.n("prior", o.priorSanctions()));
-        } else {
-            messages.send(to, MessageKey.LINE_DURATION, Arg.duration(o.finalDuration()));
-        }
-        if (r.stayFor() != null) {
-            messages.send(to, MessageKey.LINE_STAY, Arg.duration(r.stayFor()));
-        }
-        messages.send(to, MessageKey.LINE_FLAGS, Arg.s("flags", flagsLine(to, r)));
-    }
-
-    private void announce(final ResolvedSanction r, final TargetRef target,
-                          final ExecutionOutcome o, final String staff, final String rankId,
-                          final long issuedAt) {
-        if (o.stayed() || o.warned() || o.suspended()) {
-            return;
-        }
-        final boolean silent = r.explicit().containsKey("silent")
-                || r.explicit().containsKey("shadow");
-        if (silent || !broadcast.broadcasts(o.effectiveMeasure())) {
-            return;
-        }
-        for (final Player player : plugin.getServer().getOnlinePlayers()) {
-            messages.send(player, MessageKey.BROADCAST_SANCTION,
-                    Arg.s("target", target.name()),
-                    Arg.s("staff", staff),
-                    Arg.rank(rankId, "by"),
-                    Arg.measure(o.effectiveMeasure().name()),
-                    Arg.duration(o.finalDuration()),
-                    Arg.reason(reasonData(player, r, o, staff, issuedAt)));
-        }
-    }
-
-    private void dispatchNotifications(final ResolvedSanction r, final TargetRef target,
-                                       final ExecutionOutcome outcome, final String staff,
-                                       final String rankId) {
-        if (r.notifyChannels() == null) {
-            return;
-        }
-        notifications.dispatch(List.of(r.notifyChannels()), MessageKey.NOTIFY_SUMMARY,
-                Arg.s("staff", staff),
-                Arg.rank(rankId, "by"),
-                Arg.measure(outcome.effectiveMeasure().name()),
-                Arg.s("target", target.name()),
-                Arg.s("rule", r.rule() != null ? r.rule() : "-"),
-                Arg.duration(outcome.finalDuration()),
-                Arg.s("reason", r.reason() != null ? r.reason() : "-"));
+                    mechanism.apply(uuid, r, outcome);
+                    reporter.issued(issuer, r, target, outcome, issuedAt, staff, q.rankId());
+                    observer.onIssued(outcome.banId(), false);
+                    log.info("enforce", "%s -> %s [%s] rule=%s by=%s id=%d%s%s",
+                            target.name(), outcome.effectiveMeasure(),
+                            outcome.finalDuration().format(),
+                            r.rule() != null ? r.rule() : "-", staff, outcome.banId(),
+                            outcome.warned() ? " (warning)" : "",
+                            r.weaveParent() != 0L ? " woven=#" + r.weaveParent() : "");
+                }));
     }
 
     // ----------------------------------------------------------------------
     // Helpers
     // ----------------------------------------------------------------------
 
-    private String renderAnnotations(final ResolvedSanction r) {
-        final StringBuilder sb = new StringBuilder(64);
-        for (final RawAnnotation a : r.explicit().values()) {
-            if (sb.length() > 0) {
-                sb.append(' ');
-            }
-            sb.append(a.toDisplay());
-        }
-        return sb.toString();
+    /** Reports whether the warn-first gate downgrades the offence: a quota is declared, is not bypassed, and is not yet used up. */
+    private static boolean warnGate(final ResolvedSanction r, final Precedent precedent) {
+        return r.warnFirst() > 0
+                && !r.flags().now()
+                && r.measure() != Measure.WARN
+                && precedent.priorWarnings() < r.warnFirst();
     }
 
-    private String ruleWithCounts(final ResolvedSanction r) {
-        final StringBuilder sb = new StringBuilder();
-        sb.append(r.rule() != null ? r.rule() : "-");
-        for (final String c : r.counts()) {
-            sb.append(" +").append(c);
-        }
-        return sb.toString();
-    }
-
-    /**
-     * Renders the flags line: explicit annotations in their canonical token form
-     * followed by implied annotations, the latter marked through the localised
-     * implied-flag fragment in the recipient's locale.
-     */
-    private String flagsLine(final CommandSender to, final ResolvedSanction r) {
-        final StringBuilder sb = new StringBuilder(64);
-        for (final RawAnnotation a : r.explicit().values()) {
-            if (sb.length() > 0) {
-                sb.append(' ');
-            }
-            sb.append(a.toDisplay());
-        }
-        final List<String> all = annotations.namesOf(r.mask());
-        for (final String name : all) {
-            if (!r.explicit().containsKey(name)) {
-                if (sb.length() > 0) {
-                    sb.append(' ');
-                }
-                sb.append(messages.plain(to, MessageKey.SANCTION_FLAG_IMPLIED,
-                        Arg.s("name", name)));
-            }
-        }
-        return sb.length() == 0 ? "-" : sb.toString();
-    }
-
-    private CompletableFuture<Void> noteStage(final long id, final UUID uuid, final String staff,
-                                              final ResolvedSanction r, final long now) {
-        if (r.note() == null || r.note().isBlank()) {
-            return CompletableFuture.completedFuture(null);
-        }
-        return storage.addCaseNote(id, uuid.toString(), staff, r.note(), now)
-                .thenApply(ignored -> null);
+    /** Records the evidence stated with an amendment and reports the record to the amending sender. */
+    private void attach(final CommandSender issuer, final long id, final ResolvedSanction.Exhibit exhibit,
+                        final long now) {
+        // This method runs on the main thread, where the issuer's rank may be read from live permissions.
+        storage.addEvidence(id, exhibit.url(), exhibit.type(), issuer.getName(), reporter.rankOf(issuer), now)
+                .whenComplete((evidenceId, err) -> runMain(() -> {
+                    if (err != null) {
+                        reporter.reply(issuer, MessageKey.ERROR_ENFORCE_FAILED, Arg.s("error", rootMessage(err)));
+                        log.error("amend", err, "evidence record failed for sanction #%d", id);
+                        return;
+                    }
+                    reporter.reply(issuer, MessageKey.EVIDENCE_ADDED, Arg.n("id", id), Arg.n("evidence", evidenceId));
+                }));
     }
 
     private static ExecutionOutcome withId(final ExecutionOutcome base, final long id,
                                            final int stays, final int suspendedActivated) {
         return new ExecutionOutcome(id, base.effectiveMeasure(), base.finalDuration(),
-                base.expiresAt(), base.behaviourMask(), base.priorSanctions(), base.escalated(),
-                stays, suspendedActivated, base.stayed(), base.suspended(),
+                base.expiresAt(), base.startsAt(), base.behaviourMask(), base.priorSanctions(), base.escalated(),
+                stays, suspendedActivated, base.stayed(), base.suspended(), base.unsigned(),
                 base.warned(), base.warningNumber(), base.warnRequired());
+    }
+
+    /** Reports a failed attempt to the issuer and to the observer, on the main thread. */
+    private void fail(final CommandSender issuer, final IssueObserver observer, final Throwable err) {
+        final String message = rootMessage(err);
+        runMain(() -> {
+            reporter.reply(issuer, MessageKey.ERROR_ENFORCE_FAILED, Arg.s("error", message));
+            observer.onRejected(message);
+        });
     }
 
     private void runMain(final Runnable task) {

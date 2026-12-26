@@ -23,19 +23,11 @@ import java.util.function.Predicate;
 /**
  * A node in a declarative command tree.
  *
- * <p>A node is either a literal (a fixed keyword) or an argument (a named,
- * typed value). Nodes are assembled with the fluent {@link #then(Node)},
- * {@link #permission(String)}, and {@link #executes(Handler)} builders and
- * compiled into a Brigadier tree by the framework at registration time.
+ * <p>A node is either a literal (a fixed keyword) or an argument (a named, typed value). Nodes are assembled with the fluent {@link #then(Node)}, {@link #permission(String)}, and {@link #executes(Handler)} builders and compiled into a Brigadier tree by the framework at registration time.
  *
- * <p>Builder methods return the receiver typed as {@code Node}. Since literal
- * and argument nodes expose no type-specific builders, this loss of static
- * subtype does not impede assembly.
+ * <p>Builder methods return the receiver typed as {@code Node}. Since literal and argument nodes expose no type-specific builders, this loss of static subtype does not impede assembly.
  *
- * <p>Compilation applies three concerns to each node: an optional permission
- * predicate (translated to a Brigadier {@code requires} guard), an optional
- * handler (wrapped so that it returns a uniform success code and its exceptions
- * are reported to the sender), and its children (compiled recursively).
+ * <p>Compilation applies three concerns to each node: an optional permission predicate (translated to a Brigadier {@code requires} guard), an optional handler (wrapped so that it returns a uniform success code and its exceptions are reported to the sender), and its children (compiled recursively).
  */
 @ApiStatus.Experimental
 public sealed abstract class Node permits Node.Literal, Node.Argument {
@@ -45,10 +37,7 @@ public sealed abstract class Node permits Node.Literal, Node.Argument {
     private final List<Node> children = new ArrayList<>(4);
 
     /**
-     * Localised reporter for handler failures, installed once during boot
-     * after the message service is online. Before installation, failures fall
-     * back to a plain English line, which can only occur if a command executes
-     * during the boot sequence itself.
+     * Localised reporter for handler failures, installed once during boot after the message service is online. Before installation, failures fall back to a plain English line, which can only occur if a command executes during the boot sequence itself.
      */
     private static volatile java.util.function.BiConsumer<Ctx, String> failureReporter;
 
@@ -77,8 +66,7 @@ public sealed abstract class Node permits Node.Literal, Node.Argument {
     }
 
     /**
-     * Attaches a permission requirement to this node. The node and its subtree
-     * are visible and executable only to senders holding the permission.
+     * Attaches a permission requirement to this node. The node and its subtree are visible and executable only to senders holding the permission.
      *
      * @param permission the permission node
      * @return this node
@@ -91,8 +79,7 @@ public sealed abstract class Node permits Node.Literal, Node.Argument {
     private Completer completer;
 
     /**
-     * Attaches a completion provider to this node. Only meaningful on argument
-     * nodes; ignored on literal nodes.
+     * Attaches a completion provider to this node. Only meaningful on argument nodes; ignored on literal nodes.
      *
      * @param completer the completer
      * @return this node

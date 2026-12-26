@@ -3,8 +3,7 @@ package org.synergyst.minutiae.lang.diag;
 /**
  * Consumer of compiler diagnostics.
  *
- * <p>Implementations must tolerate reporting from any compilation phase and
- * must not throw. A sink is confined to the thread performing compilation.
+ * <p>Implementations must tolerate reporting from any compilation phase and must not throw. A sink is confined to the thread performing compilation.
  */
 public interface DiagnosticSink {
 

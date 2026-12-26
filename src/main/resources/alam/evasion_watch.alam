@@ -1,0 +1,44 @@
+// Suspends an account flagged as evading a ban. The guard repeats the standard of proof of the measure, so a weaker flag never reaches the verdict. Probe: /alam simulate evasion <player> 0.9
+
+rule<Evasion> evasion_hold {
+    condition {
+        trigger = Trigger::Atomic;
+        guard = (e) -> e.score >= 0.8;
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.5.1 },
+        .measure     = Measure::SUSPENSION,
+        .duration    = Duration::Fixed(7d),
+        .escalation  = Escalation::None,
+        .annotations = { Annotation::Reason(concat("evasion score ", text(e.score))) },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+// The same verdict behind a weaker guard: flags between 0.5 and 0.8 pass the guard and are rejected by the standard of proof. Probe: /alam simulate evasion <player> 0.7
+
+rule<Evasion> evasion_weak {
+    condition {
+        trigger = Trigger::Atomic;
+        guard = (e) -> e.score >= 0.5 && e.score < 0.8;
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "",
+        .cite        = { P.5.1 },
+        .measure     = Measure::SUSPENSION,
+        .duration    = Duration::Fixed(7d),
+        .escalation  = Escalation::None,
+        .annotations = { Annotation::Reason("weak evasion flag") },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+automaton evasion_watch {
+    use evasion_hold;
+    use evasion_weak;
+}

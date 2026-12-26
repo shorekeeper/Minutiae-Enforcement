@@ -14,28 +14,16 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * In-memory registry of live player sessions, keyed by UUID.
  *
- * <p>The registry observes the connection lifecycle at three points. At
- * pre-login, on the asynchronous connection thread, it records the remote
- * address and name at the earliest possible point. At join, on the main thread,
- * it enriches the session with the now-available locale, client brand, protocol
- * version, render distance, and main hand. On each client-options change,
- * including the initial settings packet sent during login, it refreshes locale,
- * render distance, main hand, and the enabled skin-part bitmask. Entries persist
- * after quit so that a sanction issued shortly after disconnect can still capture
- * the departing player's signals.
+ * <p>The registry observes the connection lifecycle at three points. At pre-login, on the asynchronous connection thread, it records the remote address and name at the earliest possible point. At join, on the main thread, it enriches the session with the now-available locale, client brand, protocol version, render distance, and main hand. On each client-options change, including the initial settings packet sent during login, it refreshes locale, render distance, main hand, and the enabled skin-part bitmask. Entries persist after quit so that a sanction issued shortly after disconnect can still capture the departing player's signals.
  *
- * <p>The backing map is concurrent; the event handlers and the capture path
- * access it from different threads without external synchronisation. Session
- * field publication is governed by the {@code volatile} fields of {@link Session}.
+ * <p>The backing map is concurrent; the event handlers and the capture path access it from different threads without external synchronisation. Session field publication is governed by the {@code volatile} fields of {@link Session}.
  */
 public final class SessionRegistry implements Listener {
 
     private final ConcurrentHashMap<UUID, Session> sessions = new ConcurrentHashMap<>(256);
 
     /**
-     * Records or refreshes the session for a connecting player. Runs at the
-     * lowest priority so that the address is available to any higher-priority
-     * handler on the same event.
+     * Records or refreshes the session for a connecting player. Runs at the lowest priority so that the address is available to any higher-priority handler on the same event.
      *
      * @param event the pre-login event
      */
@@ -56,9 +44,7 @@ public final class SessionRegistry implements Listener {
     }
 
     /**
-     * Enriches the session with the settings available once the player has
-     * joined. The client brand may still be null immediately after join; it is
-     * captured on a best-effort basis.
+     * Enriches the session with the settings available once the player has joined. The client brand may still be null immediately after join; it is captured on a best-effort basis.
      *
      * @param event the join event
      */
@@ -80,8 +66,7 @@ public final class SessionRegistry implements Listener {
     }
 
     /**
-     * Refreshes the session on any change to the client's reported settings,
-     * including the settings packet the client emits during login.
+     * Refreshes the session on any change to the client's reported settings, including the settings packet the client emits during login.
      *
      * @param event the client-options change event
      */
@@ -105,8 +90,7 @@ public final class SessionRegistry implements Listener {
     }
 
     /**
-     * Stamps the session's last-activity time on disconnect so that the
-     * maintenance sweep can retire it once the grace period elapses.
+     * Stamps the session's last-activity time on disconnect so that the maintenance sweep can retire it once the grace period elapses.
      *
      * @param event the quit event
      */
@@ -119,9 +103,7 @@ public final class SessionRegistry implements Listener {
     }
 
     /**
-     * Evicts sessions for players who are offline and whose last activity is
-     * older than the grace period. Runs on the main thread, as it consults the
-     * online-player set.
+     * Evicts sessions for players who are offline and whose last activity is older than the grace period. Runs on the main thread, as it consults the online-player set.
      *
      * @param now         current epoch-millisecond timestamp
      * @param graceMillis retention grace period in milliseconds

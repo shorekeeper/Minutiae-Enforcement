@@ -3,9 +3,7 @@ package org.synergyst.minutiae.lang.lex;
 /**
  * Token classes of the definition language.
  *
- * <p>The set is closed: every token the lexer emits carries exactly one class.
- * Ordinal values are the compact on-buffer representation within one lexing
- * pass and are never persisted.
+ * <p>The set is closed: every token the lexer emits carries exactly one class. Ordinal values are the compact on-buffer representation within one lexing pass and are never persisted.
  */
 public enum TokenKind {
 

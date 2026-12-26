@@ -11,31 +11,19 @@ import static org.synergyst.minutiae.storage.migration.SchemaOp.Seed;
 /**
  * Ordered registry of schema revisions.
  *
- * <p>The catalogue is append-only. Entries are never edited or removed once
- * released; corrections are expressed as new higher-versioned revisions. The
- * array is returned by reference for iteration; callers must not mutate it.
+ * <p>The catalogue is append-only. Entries are never edited or removed once released; corrections are expressed as new higher-versioned revisions. The array is returned by reference for iteration; callers must not mutate it.
  *
- * <p>Timestamps are stored as epoch milliseconds throughout. A zero timestamp
- * denotes the absence of the event it would record: no expiry, no decay, no
- * scheduled review. Boolean state is stored as an integer restricted to zero and
- * one.
+ * <p>Timestamps are stored as epoch milliseconds throughout. A zero timestamp denotes the absence of the event it would record: no expiry, no decay, no scheduled review. Boolean state is stored as an integer restricted to zero and one.
  *
  * <h2>Column classes</h2>
- * <p>A column that participates in a key or an index, or that carries a default
- * value, is declared as bounded text; every other textual column is unbounded.
- * The distinction is required by backends whose unbounded text type is neither
- * indexable nor defaultable, and is inert on backends where it is both.
+ * <p>A column that participates in a key or an index, or that carries a default value, is declared as bounded text; every other textual column is unbounded. The distinction is required by backends whose unbounded text type is neither indexable nor defaultable, and is inert on backends where it is both.
  *
  * <h2>Tables</h2>
  * <ul>
- *   <li>{@code bans} - one row per issued sanction, with its measure, temporal
- *       window, behavioural mask, procedural windows, joinder parent, and lift
- *       disposition.</li>
+ *   <li>{@code bans} - one row per issued sanction, with its measure, temporal window, behavioural mask, procedural windows, joinder parent, and lift disposition.</li>
  *   <li>{@code provisions} - additional cited rules of a sanction.</li>
- *   <li>{@code signals} - fingerprint signals captured against a sanction, with
- *       the scoring weight in effect at capture.</li>
- *   <li>{@code rules_cache} - denormalised rule registry for referential
- *       validation and historical display.</li>
+ *   <li>{@code signals} - fingerprint signals captured against a sanction, with the scoring weight in effect at capture.</li>
+ *   <li>{@code rules_cache} - denormalised rule registry for referential validation and historical display.</li>
  *   <li>{@code preferences} - per-staff report preferences.</li>
  *   <li>{@code audit} - append-only action log.</li>
  *   <li>{@code appeals} - appeal lifecycle.</li>
@@ -43,17 +31,18 @@ import static org.synergyst.minutiae.storage.migration.SchemaOp.Seed;
  *   <li>{@code sanction_trace} - decision inputs and outputs of a sanction.</li>
  *   <li>{@code ip_history} - per-account address observations.</li>
  *   <li>{@code case_notes} - internal notes.</li>
+ *   <li>{@code evidence} - links to the evidence a sanction rests on; a removed record is kept under a removal mark.</li>
+ *   <li>{@code sanction_revision} - the state of a sanction before each amendment.</li>
+ *   <li>{@code staff_rank} - the last rank each staff account was seen with.</li>
+ *   <li>{@code case_parties} - the parties of an appeal, each with its role, ground, and claim.</li>
  *   <li>{@code alam_firings} - automaton firing log.</li>
  *   <li>{@code usernames} - per-account name history.</li>
- *   <li>{@code signal_freq}, {@code corpus_stat} - fingerprint frequency
- *       aggregate and corpus size.</li>
- *   <li>{@code session_interval}, {@code activity_hist} - temporal audit trail
- *       backing session correlation.</li>
+ *   <li>{@code signal_freq}, {@code corpus_stat} - fingerprint frequency aggregate and corpus size.</li>
+ *   <li>{@code session_interval}, {@code activity_hist} - temporal audit trail backing session correlation.</li>
  *   <li>{@code signal_belief} - learned per-signal-type reliability.</li>
- *   <li>{@code fingerprint_exempt} - account pairs adjudicated as distinct
- *       persons, in canonical order.</li>
- *   <li>{@code directives}, {@code directive_cursor} - cross-instance effect
- *       propagation and per-instance consumption cursors.</li>
+ *   <li>{@code fingerprint_exempt} - account pairs adjudicated as distinct persons, in canonical order.</li>
+ *   <li>{@code directives}, {@code directive_cursor} - cross-instance effect propagation and per-instance consumption cursors.</li>
+ *   <li>{@code alam_arming} - runtime arming decisions per automaton, layered over configuration.</li>
  *   <li>{@code schema_version} - single-row revision marker.</li>
  * </ul>
  */
@@ -313,15 +302,96 @@ public final class MigrationCatalog {
                             Column.keyNotNull("uuid_b", UUID_LEN),
                             Column.keyNotNull("author", ACTOR_LEN),
                             Column.integerNotNull("ts")),
-                            List.of("PRIMARY KEY (uuid_a, uuid_b)")))
+                            List.of("PRIMARY KEY (uuid_a, uuid_b)"))),
+
+            Migration.of(18, "runtime automaton arming",
+                    new CreateTable("alam_arming", List.of(
+                            Column.keyNotNull("automaton", ACTOR_LEN),
+                            Column.integerDefault("armed", 0L),
+                            Column.keyNotNull("actor", ACTOR_LEN),
+                            Column.integerNotNull("ts")),
+                            List.of("PRIMARY KEY (automaton)"))),
+
+            Migration.of(19, "issuing actor",
+                    new AddColumn("bans", Column.keyDefault("issued_by", ACTOR_LEN, "''"))),
+
+            Migration.of(20, "appeal rounds",
+                    new AddColumn("bans", Column.integerDefault("appeal_reopened_at", 0L))),
+
+            Migration.of(21, "term assignment: departure ground, credited time, term start",
+                    new AddColumn("sanction_trace", Column.text("departure")),
+                    new AddColumn("sanction_trace", Column.integerDefault("credited_ms", 0L)),
+                    new AddColumn("bans", Column.integerDefault("starts_at", 0L))),
+
+            Migration.of(22, "evidence records",
+                    new CreateTable("evidence", List.of(
+                            Column.pk("id"),
+                            Column.integerNotNull("ban_id"),
+                            Column.keyNotNull("url", BLOB_LEN),
+                            Column.keyDefault("type", LABEL_LEN, "''"),
+                            Column.keyNotNull("added_by", ACTOR_LEN),
+                            Column.integerNotNull("ts")),
+                            List.of("FOREIGN KEY (ban_id) REFERENCES bans (id) ON DELETE CASCADE")),
+                    CreateIndex.of("idx_evidence_ban", "evidence", "ban_id")),
+
+            Migration.of(23, "evidence author rank",
+                    new AddColumn("evidence", Column.keyDefault("added_rank", ACTOR_LEN, "''"))),
+
+            Migration.of(24, "second signature",
+                    new AddColumn("bans", Column.integerDefault("cosign_until", 0L)),
+                    new AddColumn("bans", Column.key("cosign_by", ACTOR_LEN)),
+                    CreateIndex.of("idx_bans_cosign", "bans", "cosign_until")),
+
+            // The rank column is named rank_id: the bare word is reserved on one of the supported backends.
+            Migration.of(25, "court of record: sanction revisions, evidence removal marks, rank cache",
+                    new CreateTable("sanction_revision", List.of(
+                            Column.pk("id"),
+                            Column.integerNotNull("ban_id"),
+                            Column.integerNotNull("ts"),
+                            Column.keyNotNull("actor", ACTOR_LEN),
+                            Column.key("rule", RULE_LEN),
+                            Column.text("reason"),
+                            Column.integerDefault("expires_at", 0L),
+                            Column.text("provisions"),
+                            Column.integerDefault("provisional", 0L),
+                            Column.integerDefault("credited_ms", 0L),
+                            Column.keyNotNull("measure", LABEL_LEN),
+                            Column.integerDefault("behaviour_mask", 0L),
+                            Column.integerDefault("active", 0L),
+                            Column.integerDefault("starts_at", 0L)),
+                            List.of("FOREIGN KEY (ban_id) REFERENCES bans (id) ON DELETE CASCADE")),
+                    CreateIndex.of("idx_revision_ban", "sanction_revision", "ban_id"),
+                    new AddColumn("evidence", Column.integerDefault("removed_at", 0L)),
+                    new AddColumn("evidence", Column.key("removed_by", ACTOR_LEN)),
+                    new CreateTable("staff_rank", List.of(
+                            Column.keyNotNull("uuid", UUID_LEN),
+                            Column.keyNotNull("name", NAME_LEN),
+                            Column.keyNotNull("rank_id", ACTOR_LEN),
+                            Column.integerNotNull("ts")),
+                            List.of("PRIMARY KEY (uuid)"))),
+
+            Migration.of(26, "appeal grounds and parties",
+                    new AddColumn("appeals", Column.keyDefault("action", LABEL_LEN, "'ISSUANCE'")),
+                    new AddColumn("appeals", Column.keyDefault("ground", LABEL_LEN, "'MERITS'")),
+                    new CreateTable("case_parties", List.of(
+                            Column.pk("id"),
+                            Column.integerNotNull("appeal_id"),
+                            Column.keyDefault("uuid", UUID_LEN, "''"),
+                            Column.keyNotNull("name", ACTOR_LEN),
+                            Column.keyNotNull("role", LABEL_LEN),
+                            Column.keyNotNull("ground", LABEL_LEN),
+                            Column.keyDefault("claim", LABEL_LEN, "'OPEN'"),
+                            Column.text("text"),
+                            Column.integerNotNull("ts")),
+                            List.of("FOREIGN KEY (appeal_id) REFERENCES appeals (id) ON DELETE CASCADE")),
+                    CreateIndex.of("idx_parties_appeal", "case_parties", "appeal_id"))
     };
 
     private MigrationCatalog() {
     }
 
     /**
-     * Returns the ordered revision array. The returned reference is the live
-     * internal array and must be treated as read-only.
+     * Returns the ordered revision array. The returned reference is the live internal array and must be treated as read-only.
      *
      * @return the catalogue
      */

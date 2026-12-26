@@ -10,18 +10,11 @@ import org.synergyst.minutiae.message.MessageService;
 import org.synergyst.minutiae.message.Ph;
 
 /**
- * Applies the Bukkit-side effects of behavioural constraints: confinement
- * teleport, cross-player concealment, and player notification.
+ * Applies the Bukkit-side effects of behavioural constraints: confinement teleport, cross-player concealment, and player notification.
  *
- * <p>All methods here must run on the server main thread, since they touch
- * entities and world state. The quarantine anchor is resolved lazily and cached
- * on first use; a configured world that is not loaded falls back to the primary
- * world with a single logged warning.
+ * <p>All methods here must run on the server main thread, since they touch entities and world state. The quarantine anchor is resolved lazily and cached on first use; a configured world that is not loaded falls back to the primary world with a single logged warning.
  *
- * <p>Concealment is bidirectional and applied per viewer pair. Applying to a
- * newly-concealed player hides them from every current online player. Applying
- * on a fresh join additionally hides every already-concealed player from the
- * joining player, so concealment holds regardless of connection order.
+ * <p>Concealment is bidirectional and applied per viewer pair. Applying to a newly-concealed player hides them from every current online player. Applying on a fresh join additionally hides every already-concealed player from the joining player, so concealment holds regardless of connection order.
  */
 public final class BehaviourEffects {
 
@@ -85,8 +78,7 @@ public final class BehaviourEffects {
     }
 
     /**
-     * Teleports a player to the quarantine anchor, preserving orientation, and
-     * notifies them.
+     * Teleports a player to the quarantine anchor, preserving orientation, and notifies them.
      *
      * @param player the player to confine
      */
@@ -112,8 +104,7 @@ public final class BehaviourEffects {
     }
 
     /**
-     * Reconciles concealment for a freshly-joined viewer against all currently
-     * concealed players, hiding each from the viewer.
+     * Reconciles concealment for a freshly-joined viewer against all currently concealed players, hiding each from the viewer.
      *
      * @param viewer the joining player
      * @param now    current epoch-millisecond timestamp
@@ -131,10 +122,7 @@ public final class BehaviourEffects {
     }
 
     /**
-     * Reconciles a player's cross-player concealment against their current
-     * behavioural record. A player who should be concealed is hidden from all
-     * others; a player who should not is revealed to all others. This is the
-     * reversal path used when a concealing sanction is lifted.
+     * Reconciles a player's cross-player concealment against their current behavioural record. A player who should be concealed is hidden from all others; a player who should not is revealed to all others. This is the reversal path used when a concealing sanction is lifted.
      *
      * @param player the player to reconcile
      * @param now    current epoch-millisecond timestamp

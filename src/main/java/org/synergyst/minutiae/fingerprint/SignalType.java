@@ -3,34 +3,14 @@ package org.synergyst.minutiae.fingerprint;
 /**
  * Enumeration of fingerprint signal types.
  *
- * <p>Each type carries a stable code, equal to its ordinal, persisted in the
- * {@code signals.type} column as a compact integer rather than a string. The
- * code is the authoritative on-disk identity; enum declaration order must never
- * be reordered once released, only appended to.
+ * <p>Each type carries a stable code, equal to its ordinal, persisted in the {@code signals.type} column as a compact integer rather than a string. The code is the authoritative on-disk identity; enum declaration order must never be reordered once released, only appended to.
  *
- * <p>Each type additionally declares a reliability prior and a temporal decay
- * half-life used by the evidence model. The reliability prior is expressed as a
- * {@link BetaBelief} over {@code m_t = P(field agrees | same entity)}. The
- * legacy scalar weight is retained for signal capture and is not used by the
- * evidence model.
+ * <p>Each type additionally declares a reliability prior and a temporal decay half-life used by the evidence model. The reliability prior is expressed as a {@link BetaBelief} over {@code m_t = P(field agrees | same entity)}. The legacy scalar weight is retained for signal capture and is not used by the evidence model.
  *
  * <h2>Dependence families</h2>
- * <p>The evidence model combines agreements under a conditional-independence
- * assumption. That assumption is violated by construction for signals derived
- * from one underlying attribute: an agreement on the full address entails an
- * agreement on its subnet, its provider label, and its reverse-DNS pattern, so
- * summing their weights counts one observation several times. Each type
- * therefore declares a dependence family and a specificity rank within it.
- * Within one family, only the most specific agreeing signal contributes
- * evidential weight; agreements of coarser rank in the same family are
- * dominated and contribute nothing. A signal in the {@link Family#NONE} family
- * is independent of every other type.
+ * <p>The evidence model combines agreements under a conditional-independence assumption. That assumption is violated by construction for signals derived from one underlying attribute: an agreement on the full address entails an agreement on its subnet, its provider label, and its reverse-DNS pattern, so summing their weights counts one observation several times. Each type therefore declares a dependence family and a specificity rank within it. Within one family, only the most specific agreeing signal contributes evidential weight; agreements of coarser rank in the same family are dominated and contribute nothing. A signal in the {@link Family#NONE} family is independent of every other type.
  *
- * <p>Families and ranks: the {@link Family#ADDRESS} family orders
- * {@code IP_FULL} (0) over {@code IP_SUBNET} (1) over {@code IP_RDNS} (2) over
- * {@code IP_ASN} (3); the {@link Family#CLIENT} family orders
- * {@code CLIENT_BRAND} (0) over {@code CLIENT_PROTOCOL} (1), the protocol
- * version being largely determined by the brand.
+ * <p>Families and ranks: the {@link Family#ADDRESS} family orders {@code IP_FULL} (0) over {@code IP_SUBNET} (1) over {@code IP_RDNS} (2) over {@code IP_ASN} (3); the {@link Family#CLIENT} family orders {@code CLIENT_BRAND} (0) over {@code CLIENT_PROTOCOL} (1), the protocol version being largely determined by the brand.
  */
 public enum SignalType {
 
@@ -123,8 +103,7 @@ public enum SignalType {
     }
 
     /**
-     * Returns this type's specificity rank within its family; a lower rank is
-     * more specific and dominates higher ranks of the same family.
+     * Returns this type's specificity rank within its family; a lower rank is more specific and dominates higher ranks of the same family.
      */
     public int familyRank() {
         return familyRank;
@@ -142,10 +121,7 @@ public enum SignalType {
     /**
      * Returns the evidential half-life of this type in milliseconds.
      *
-     * <p>A value of zero denotes evidence that does not decay. A positive value
-     * {@code H} defines the exponential decay rate {@code lambda = ln 2 / H}, so
-     * that an agreement of age {@code H} contributes half the evidential weight
-     * of a fresh agreement.
+     * <p>A value of zero denotes evidence that does not decay. A positive value {@code H} defines the exponential decay rate {@code lambda = ln 2 / H}, so that an agreement of age {@code H} contributes half the evidential weight of a fresh agreement.
      *
      * @return the half-life in milliseconds, or zero for non-decaying evidence
      */

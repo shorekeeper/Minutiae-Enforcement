@@ -13,24 +13,13 @@ import java.time.Instant;
 import java.time.ZoneId;
 
 /**
- * Records the temporal and address audit trail that backs the session
- * correlation heuristic and address-based investigation.
+ * Records the temporal and address audit trail that backs the session correlation heuristic and address-based investigation.
  *
- * <p>On join an open session interval is created, the join hour is folded into
- * the account's hour-of-day histogram, and the connecting address is recorded
- * against the account. On quit every open interval for the account is closed at
- * the current time.
+ * <p>On join an open session interval is created, the join hour is folded into the account's hour-of-day histogram, and the connecting address is recorded against the account. On quit every open interval for the account is closed at the current time.
  *
- * <p>The address record is distinct from a fingerprint signal: a signal is
- * captured only when a sanction is issued and is scored against the evidence
- * model, whereas the address record accumulates on every connection and serves
- * investigation of an account's connection history irrespective of any sanction.
+ * <p>The address record is distinct from a fingerprint signal: a signal is captured only when a sanction is issued and is scored against the evidence model, whereas the address record accumulates on every connection and serves investigation of an account's connection history irrespective of any sanction.
  *
- * <p>All persistence is dispatched through the asynchronous storage scheduler;
- * the handlers touch no blocking call on the main thread. Interval bookkeeping is
- * idempotent under an unclean shutdown: an interval left open by a crash is
- * treated by every consumer as ending at the current time and is closed on the
- * account's next quit.
+ * <p>All persistence is dispatched through the asynchronous storage scheduler; the handlers touch no blocking call on the main thread. Interval bookkeeping is idempotent under an unclean shutdown: an interval left open by a crash is treated by every consumer as ending at the current time and is closed on the account's next quit.
  */
 public final class SessionAuditListener implements Listener {
 
@@ -53,8 +42,7 @@ public final class SessionAuditListener implements Listener {
         final String uuid = player.getUniqueId().toString();
         final long now = System.currentTimeMillis();
 
-        // The address string mirrors the fingerprint session so that handoff
-        // detection can constrain transitions to a shared address.
+        // The address string mirrors the fingerprint session so that handoff detection can constrain transitions to a shared address.
         final String ip = player.getAddress() != null && player.getAddress().getAddress() != null
                 ? player.getAddress().getAddress().getHostAddress() : null;
 
@@ -74,9 +62,7 @@ public final class SessionAuditListener implements Listener {
                     });
         }
 
-        // The observation is binned by local hour of day. The server zone is
-        // used, so the histogram reflects the schedule as the server observes
-        // it, which is the frame in which two accounts are compared.
+        // The observation is binned by local hour of day. The server zone is used, so the histogram reflects the schedule as the server observes it, which is the frame in which two accounts are compared.
         final int hour = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).getHour();
         storage.recordActivityHour(uuid, hour).exceptionally(err -> null);
     }

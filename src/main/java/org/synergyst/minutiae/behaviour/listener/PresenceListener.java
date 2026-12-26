@@ -19,16 +19,9 @@ import java.util.UUID;
 /**
  * Reconciles behavioural state across the connection lifecycle.
  *
- * <p>On join, the player's active behavioural sanctions are queried
- * asynchronously and folded into the in-memory store, after which their effects
- * are applied on the main thread. Concealment of already-online concealed
- * players is additionally reconciled toward the joining player, so a ghost or
- * shadow present before the join remains hidden from the newcomer. On quit, the
- * player's in-memory state is discarded; residual per-viewer concealment is
- * cleaned up by the platform as the player leaves.
+ * <p>On join, the player's active behavioural sanctions are queried asynchronously and folded into the in-memory store, after which their effects are applied on the main thread. Concealment of already-online concealed players is additionally reconciled toward the joining player, so a ghost or shadow present before the join remains hidden from the newcomer. On quit, the player's in-memory state is discarded; residual per-viewer concealment is cleaned up by the platform as the player leaves.
  *
- * <p>The join query joins the storage stage on completion and marshals all
- * entity-touching work back to the main thread.
+ * <p>The join query joins the storage stage on completion and marshals all entity-touching work back to the main thread.
  */
 public final class PresenceListener implements Listener {
 
@@ -56,8 +49,7 @@ public final class PresenceListener implements Listener {
         final UUID uuid = player.getUniqueId();
         final long now = System.currentTimeMillis();
 
-        // Reconcile the newcomer's view of already-concealed players immediately;
-        // this requires no storage access.
+        // Reconcile the newcomer's view of already-concealed players immediately; this requires no storage access.
         effects.hideConcealedFrom(player, now);
 
         storage.activeBehaviours(uuid.toString(), now).whenComplete((rows, err) -> {

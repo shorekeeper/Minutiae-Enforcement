@@ -28,26 +28,13 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
 /**
- * Coordinates fingerprint capture, evasion assessment, alerting, and the
- * hand-off of assessments to the automaton engine.
+ * Coordinates fingerprint capture, evasion assessment, alerting, and the hand-off of assessments to the automaton engine.
  *
- * <p>On login, when detection is enabled and the connection has not already
- * been refused by the access guard, the service builds a probe from the
- * incoming address and name, classifies the address, and composes an
- * asynchronous assessment against stored signals. The composition is joined on
- * the pre-login thread under a configured time bound: an assessment that
- * exceeds the bound is abandoned for that login and the connection proceeds
- * unscored, so a slow backend never stalls the login pipeline.
+ * <p>On login, when detection is enabled and the connection has not already been refused by the access guard, the service builds a probe from the incoming address and name, classifies the address, and composes an asynchronous assessment against stored signals. The composition is joined on the pre-login thread under a configured time bound: an assessment that exceeds the bound is abandoned for that login and the connection proceeds unscored, so a slow backend never stalls the login pipeline.
  *
- * <p>Every non-null assessment is published as an {@code EVASION} event to the
- * installed sink, irrespective of the alert threshold, so that automaton rules
- * decide on the score themselves. An assessment at or above the model's flag
- * threshold additionally raises a staff alert and is retained in a bounded
- * memory keyed by the connecting account, from which a subsequent adjudication
- * recovers the signal types that composed the flag.
+ * <p>Every non-null assessment is published as an {@code EVASION} event to the installed sink, irrespective of the alert threshold, so that automaton rules decide on the score themselves. An assessment at or above the model's flag threshold additionally raises a staff alert and is retained in a bounded memory keyed by the connecting account, from which a subsequent adjudication recovers the signal types that composed the flag.
  *
- * <p>For sanction issuance the service exposes {@link #capture(UUID)}, which
- * snapshots the target's session into weighted signal arrays for persistence.
+ * <p>For sanction issuance the service exposes {@link #capture(UUID)}, which snapshots the target's session into weighted signal arrays for persistence.
  */
 public final class FingerprintService implements Listener {
 
@@ -73,13 +60,11 @@ public final class FingerprintService implements Listener {
     private final MessageService messages;
     private final JavaPlugin plugin;
 
-    // The sink is installed once the dispatch engine exists, which is after
-    // this service is constructed; until then assessments are not published.
+    // The sink is installed once the dispatch engine exists, which is after this service is constructed; until then assessments are not published.
     private volatile Consumer<EventFacts> evasionSink = facts -> {
     };
 
-    // Access-ordered so that eviction removes the least recently consulted
-    // alert; every access is confined under the map's monitor.
+    // Access-ordered so that eviction removes the least recently consulted alert; every access is confined under the map's monitor.
     private final LinkedHashMap<UUID, Alert> alerts = new LinkedHashMap<>(64, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(final Map.Entry<UUID, Alert> eldest) {
@@ -113,8 +98,7 @@ public final class FingerprintService implements Listener {
     }
 
     /**
-     * Assesses an incoming login and raises an alert when the posterior
-     * probability of shared identity reaches the model's flag threshold.
+     * Assesses an incoming login and raises an alert when the posterior probability of shared identity reaches the model's flag threshold.
      *
      * @param event the pre-login event
      */
@@ -186,8 +170,7 @@ public final class FingerprintService implements Listener {
     }
 
     /**
-     * Snapshots a player's recorded session into weighted signal arrays for
-     * persistence with a sanction.
+     * Snapshots a player's recorded session into weighted signal arrays for persistence with a sanction.
      *
      * @param uuid the target UUID
      * @return the capture arrays; empty when disabled or no session is recorded
@@ -201,8 +184,7 @@ public final class FingerprintService implements Listener {
             log.trace("fingerprint", "no session for %s; capturing no signals", uuid);
             return new CaptureArrays(new int[0], new String[0], new double[0]);
         }
-        // Capture runs on the asynchronous persist path, so the reverse-DNS
-        // lookup carried by the extended capture is off the main thread.
+        // Capture runs on the asynchronous persist path, so the reverse-DNS lookup carried by the extended capture is off the main thread.
         return SignalCollector.capture(session, config.weights(),
                 engine.networkClassifier(), engine.reverseDnsEnabled());
     }

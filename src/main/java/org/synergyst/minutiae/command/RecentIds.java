@@ -5,28 +5,13 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Fixed-capacity ring of recently observed sanction and appeal identifiers,
- * feeding synchronous tab completion.
+ * Fixed-capacity ring of recently observed sanction and appeal identifiers, feeding synchronous tab completion.
  *
- * <p>Completion suggestions are computed per keystroke, so they must never
- * touch storage. The ring provides the honest synchronous alternative: the
- * identifiers this instance has issued or observed recently, which covers the
- * dominant completion case of acting on an identifier that was just printed to
- * the moderator's screen. The ring is warmed from the most recent persisted
- * rows at boot so completion is useful immediately after a restart.
+ * <p>Completion suggestions are computed per keystroke, so they must never touch storage. The ring provides the honest synchronous alternative: the identifiers this instance has issued or observed recently, which covers the dominant completion case of acting on an identifier that was just printed to the moderator's screen. The ring is warmed from the most recent persisted rows at boot so completion is useful immediately after a restart.
  *
- * <p>Each ring is a structure of arrays: a primitive identifier array parallel
- * to two halves of the associated subject UUID, avoiding per-entry object
- * allocation. A zero UUID denotes an entry with no recorded subject (a warmed
- * appeal row); such entries are never returned by subject-filtered queries.
- * Recording overwrites the oldest entry when full. Reads materialise a small
- * string list, newest first; identifiers are unique by construction
- * (autoincrement keys), so no deduplication pass is needed.
+ * <p>Each ring is a structure of arrays: a primitive identifier array parallel to two halves of the associated subject UUID, avoiding per-entry object allocation. A zero UUID denotes an entry with no recorded subject (a warmed appeal row); such entries are never returned by subject-filtered queries. Recording overwrites the oldest entry when full. Reads materialise a small string list, newest first; identifiers are unique by construction (autoincrement keys), so no deduplication pass is needed.
  *
- * <p>Writers arrive from the main thread (issuance) and scheduler threads
- * (appeal submission, boot warm); readers arrive from the command suggestion
- * path. Each ring is guarded by its own monitor; critical sections are a few
- * array writes, so contention is immaterial.
+ * <p>Writers arrive from the main thread (issuance) and scheduler threads (appeal submission, boot warm); readers arrive from the command suggestion path. Each ring is guarded by its own monitor; critical sections are a few array writes, so contention is immaterial.
  */
 public final class RecentIds {
 
@@ -68,8 +53,7 @@ public final class RecentIds {
             }
             final long m = subject.getMostSignificantBits();
             final long l = subject.getLeastSignificantBits();
-            // A genuine all-zero UUID cannot be distinguished from the "no
-            // subject" sentinel and is excluded; Mojang never issues it.
+            // A genuine all-zero UUID cannot be distinguished from the "no subject" sentinel and is excluded; Mojang never issues it.
             if (m == 0L && l == 0L) {
                 return List.of();
             }

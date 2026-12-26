@@ -9,19 +9,11 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Authoritative in-memory store of per-player behavioural state.
  *
- * <p>State is held in a concurrent map keyed by player UUID, each value an
- * immutable {@link BehaviourRecord}. Mutations replace the record atomically via
- * {@link ConcurrentHashMap#compute}; reads observe a consistent snapshot without
- * locking. The map holds this component's only mutable state; the manager holds
- * no Bukkit references and performs no I/O, keeping it usable from any thread.
+ * <p>State is held in a concurrent map keyed by player UUID, each value an immutable {@link BehaviourRecord}. Mutations replace the record atomically via {@link ConcurrentHashMap#compute}; reads observe a consistent snapshot without locking. The map holds this component's only mutable state; the manager holds no Bukkit references and performs no I/O, keeping it usable from any thread.
  *
- * <p>The {@link #isEmpty()} query is the guard hot-path listeners consult before
- * any per-player lookup: on a server with no active behavioural sanctions the
- * map is empty and listeners return immediately.
+ * <p>The {@link #isEmpty()} query is the guard hot-path listeners consult before any per-player lookup: on a server with no active behavioural sanctions the map is empty and listeners return immediately.
  *
- * <p>Expiry is evaluated lazily by {@link BehaviourRecord}; expired constraints
- * are reported inactive without eager rewriting. Records are removed wholesale
- * on player disconnect.
+ * <p>Expiry is evaluated lazily by {@link BehaviourRecord}; expired constraints are reported inactive without eager rewriting. Records are removed wholesale on player disconnect.
  */
 public final class BehaviourManager implements LifecycleComponent {
 
@@ -52,8 +44,7 @@ public final class BehaviourManager implements LifecycleComponent {
      *
      * @param uuid      the player UUID
      * @param addMask   constraints to add
-     * @param expiresAt sanction expiry in epoch milliseconds, or zero for a
-     *                  permanent constraint
+     * @param expiresAt sanction expiry in epoch milliseconds, or zero for a permanent constraint
      * @param reason    reason associated with the constraints
      */
     public void apply(final UUID uuid, final long addMask, final long expiresAt, final String reason) {
@@ -91,8 +82,7 @@ public final class BehaviourManager implements LifecycleComponent {
     }
 
     /**
-     * Tests whether a player is hidden from others, that is, ghosted or
-     * shadowed.
+     * Tests whether a player is hidden from others, that is, ghosted or shadowed.
      *
      * @param uuid the player UUID
      * @param now  current epoch-millisecond timestamp
@@ -106,9 +96,7 @@ public final class BehaviourManager implements LifecycleComponent {
 
 
     /**
-     * Removes records whose every constraint has expired, freeing memory for
-     * players no longer under any behavioural sanction. A record retaining at
-     * least one unexpired constraint is left intact.
+     * Removes records whose every constraint has expired, freeing memory for players no longer under any behavioural sanction. A record retaining at least one unexpired constraint is left intact.
      *
      * @param now current epoch-millisecond timestamp
      * @return the number of records removed

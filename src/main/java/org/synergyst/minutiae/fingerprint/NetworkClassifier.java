@@ -9,50 +9,23 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Immutable longest-prefix classifier of remote addresses against a configured
- * catalogue of CIDR ranges.
+ * Immutable longest-prefix classifier of remote addresses against a configured catalogue of CIDR ranges.
  *
- * <p>Each catalogue entry binds a CIDR range to a provider or autonomous-system
- * label and a datacenter flag. Classification of an address returns the label
- * and flag of the most specific range containing it, that is, the matching range
- * of greatest prefix length. When no range contains the address the classifier
- * returns {@link NetworkClass#UNKNOWN}.
+ * <p>Each catalogue entry binds a CIDR range to a provider or autonomous-system label and a datacenter flag. Classification of an address returns the label and flag of the most specific range containing it, that is, the matching range of greatest prefix length. When no range contains the address the classifier returns {@link NetworkClass#UNKNOWN}.
  *
  * <h2>Representation</h2>
  *
- * <p>Ranges are held in a structure-of-arrays layout partitioned by address
- * family, so that classification touches only primitive arrays and performs no
- * allocation and no boxing. IPv4 ranges are stored as a network integer, a mask
- * integer, and a prefix length; IPv6 ranges as a network and mask pair of longs
- * spanning the 128-bit address, plus a prefix length. Within each family, ranges
- * are sorted by prefix length in descending order, so that the first range whose
- * masked network equals the masked query is the longest-prefix match. The scan
- * is therefore linear in the number of ranges of the query's family with an
- * early return on first match, and requires no auxiliary trie.
+ * <p>Ranges are held in a structure-of-arrays layout partitioned by address family, so that classification touches only primitive arrays and performs no allocation and no boxing. IPv4 ranges are stored as a network integer, a mask integer, and a prefix length; IPv6 ranges as a network and mask pair of longs spanning the 128-bit address, plus a prefix length. Within each family, ranges are sorted by prefix length in descending order, so that the first range whose masked network equals the masked query is the longest-prefix match. The scan is therefore linear in the number of ranges of the query's family with an early return on first match, and requires no auxiliary trie.
  *
  * <h2>Address decoding</h2>
  *
- * <p>An {@link InetAddress} is decoded to four bytes (IPv4) or sixteen bytes
- * (IPv6). A four-byte address is packed big-endian into one integer; a
- * sixteen-byte address is packed big-endian into a high long (bytes 0..7) and a
- * low long (bytes 8..15). Mask application uses arithmetic on these packed forms.
- * An IPv4-mapped IPv6 address, if presented as sixteen bytes, is matched against
- * the IPv6 catalogue as written; operators wishing to match such addresses
- * should catalogue them in their presented family.
+ * <p>An {@link InetAddress} is decoded to four bytes (IPv4) or sixteen bytes (IPv6). A four-byte address is packed big-endian into one integer; a sixteen-byte address is packed big-endian into a high long (bytes 0..7) and a low long (bytes 8..15). Mask application uses arithmetic on these packed forms. An IPv4-mapped IPv6 address, if presented as sixteen bytes, is matched against the IPv6 catalogue as written; operators wishing to match such addresses should catalogue them in their presented family.
  *
  * <h2>Mask construction</h2>
  *
- * <p>For an IPv4 prefix {@code p in [0,32]}, the mask is {@code 0} when
- * {@code p = 0} and {@code -1 << (32 - p)} otherwise. For an IPv6 prefix
- * {@code p in [0,128]}, the high mask covers bits {@code 0..63} and the low mask
- * bits {@code 64..127}: the high mask is {@code -1} when {@code p >= 64},
- * {@code 0} when {@code p = 0}, and {@code -1L << (64 - p)} otherwise; the low
- * mask is {@code 0} when {@code p <= 64} and {@code -1L << (128 - p)} otherwise.
- * These identities are exact under two's-complement shift semantics for the
- * stated ranges.
+ * <p>For an IPv4 prefix {@code p in [0,32]}, the mask is {@code 0} when {@code p = 0} and {@code -1 << (32 - p)} otherwise. For an IPv6 prefix {@code p in [0,128]}, the high mask covers bits {@code 0..63} and the low mask bits {@code 64..127}: the high mask is {@code -1} when {@code p >= 64}, {@code 0} when {@code p = 0}, and {@code -1L << (64 - p)} otherwise; the low mask is {@code 0} when {@code p <= 64} and {@code -1L << (128 - p)} otherwise. These identities are exact under two's-complement shift semantics for the stated ranges.
  *
- * <p>The classifier is built once and never mutated; all published state is
- * final, so instances are safe for concurrent classification.
+ * <p>The classifier is built once and never mutated; all published state is final, so instances are safe for concurrent classification.
  */
 public final class NetworkClassifier {
 
@@ -96,11 +69,7 @@ public final class NetworkClassifier {
     }
 
     /**
-     * Builds a classifier from the {@code entries} list of a configuration
-     * section. Each entry is a mapping with a {@code cidr} string, an optional
-     * {@code asn} label, and an optional boolean {@code datacenter} flag. A
-     * malformed entry is reported and skipped; a defect in one entry does not
-     * abort the load.
+     * Builds a classifier from the {@code entries} list of a configuration section. Each entry is a mapping with a {@code cidr} string, an optional {@code asn} label, and an optional boolean {@code datacenter} flag. A malformed entry is reported and skipped; a defect in one entry does not abort the load.
      *
      * @param section the {@code fingerprint.network} section, or null
      * @param log     diagnostic logger
@@ -173,8 +142,7 @@ public final class NetworkClassifier {
      * Classifies an address against the catalogue.
      *
      * @param address the address, possibly null
-     * @return the classification, or {@link NetworkClass#UNKNOWN} when the
-     *         address is null or matches no range
+     * @return the classification, or {@link NetworkClass#UNKNOWN} when the address is null or matches no range
      */
     public NetworkClass classify(final InetAddress address) {
         if (address == null) {

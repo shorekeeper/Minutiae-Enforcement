@@ -8,10 +8,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 /**
  * Factory methods for supported argument types.
  *
- * <p>Each method returns a Brigadier {@link ArgumentType} to be paired with a
- * declared argument name via {@link Node#argument(String, ArgumentType)}. The
- * corresponding value is retrieved in a handler through the matching typed
- * accessor on {@link Ctx}.
+ * <p>Each method returns a Brigadier {@link ArgumentType} to be paired with a declared argument name via {@link Node#argument(String, ArgumentType)}. The corresponding value is retrieved in a handler through the matching typed accessor on {@link Ctx}.
  */
 public final class Args {
 

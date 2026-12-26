@@ -11,14 +11,9 @@ import java.util.Properties;
 import java.util.SequencedMap;
 
 /**
- * Backend-specific rendering of the portions of the storage layer that are not
- * portable across SQL implementations.
+ * Backend-specific rendering of the portions of the storage layer that are not portable across SQL implementations.
  *
- * <p>The query surface of the storage layer is written once against the common
- * subset. Everything outside that subset is confined to this interface: data
- * definition, conflict resolution, case-insensitive comparison, row-count
- * bounding on deletion, connection preparation, and the transactional posture of
- * data definition. A dialect is immutable and safe for concurrent use.
+ * <p>The query surface of the storage layer is written once against the common subset. Everything outside that subset is confined to this interface: data definition, conflict resolution, case-insensitive comparison, row-count bounding on deletion, connection preparation, and the transactional posture of data definition. A dialect is immutable and safe for concurrent use.
  */
 public interface SqlDialect {
 
@@ -41,8 +36,7 @@ public interface SqlDialect {
     String jdbcUrl(StorageConfig config, Path dataFolder);
 
     /**
-     * Returns the connection properties, including credentials where the backend
-     * requires them.
+     * Returns the connection properties, including credentials where the backend requires them.
      *
      * @param config the storage configuration
      * @return the properties passed to the driver
@@ -59,8 +53,7 @@ public interface SqlDialect {
     void onConnect(Connection connection, StorageConfig config) throws SQLException;
 
     /**
-     * Renders a table-creation statement that succeeds when the table already
-     * exists.
+     * Renders a table-creation statement that succeeds when the table already exists.
      *
      * @param op the operation
      * @return the statement
@@ -68,8 +61,7 @@ public interface SqlDialect {
     String createTable(SchemaOp.CreateTable op);
 
     /**
-     * Renders a column-addition statement. The runner issues it only after
-     * establishing that the column is absent.
+     * Renders a column-addition statement. The runner issues it only after establishing that the column is absent.
      *
      * @param op the operation
      * @return the statement
@@ -77,8 +69,7 @@ public interface SqlDialect {
     String addColumn(SchemaOp.AddColumn op);
 
     /**
-     * Renders an index-creation statement. The runner issues it only after
-     * establishing that the index is absent.
+     * Renders an index-creation statement. The runner issues it only after establishing that the index is absent.
      *
      * @param op the operation
      * @return the statement
@@ -86,8 +77,7 @@ public interface SqlDialect {
     String createIndex(SchemaOp.CreateIndex op);
 
     /**
-     * Renders an insertion that is discarded when a row with the same key
-     * exists.
+     * Renders an insertion that is discarded when a row with the same key exists.
      *
      * @param table   table name
      * @param columns ordered columns
@@ -99,12 +89,7 @@ public interface SqlDialect {
     /**
      * Renders a conflict-resolving insertion.
      *
-     * <p>Parameter placeholders are emitted for {@code columns} in order, so a
-     * caller binds exactly that sequence. On conflict against {@code keyColumns}
-     * the entries of {@code updates} are assigned, each value being a literal SQL
-     * expression evaluated in the context of the existing row; use
-     * {@link #incoming(String)} to reference the column of the row being
-     * inserted.
+     * <p>Parameter placeholders are emitted for {@code columns} in order, so a caller binds exactly that sequence. On conflict against {@code keyColumns} the entries of {@code updates} are assigned, each value being a literal SQL expression evaluated in the context of the existing row; use {@link #incoming(String)} to reference the column of the row being inserted.
      *
      * @param table      table name
      * @param columns    ordered inserted columns
@@ -116,8 +101,7 @@ public interface SqlDialect {
                   SequencedMap<String, String> updates);
 
     /**
-     * Renders a reference to a column of the row being inserted, for use in the
-     * update clause of {@link #upsert}.
+     * Renders a reference to a column of the row being inserted, for use in the update clause of {@link #upsert}.
      *
      * @param column the column name
      * @return the expression
@@ -133,8 +117,7 @@ public interface SqlDialect {
     String caseInsensitive(String column);
 
     /**
-     * Renders a row-count bound for a deletion, or the empty string when the
-     * backend does not support one.
+     * Renders a row-count bound for a deletion, or the empty string when the backend does not support one.
      *
      * @param rows the maximum affected rows
      * @return the clause, prefixed with a space when non-empty
@@ -142,9 +125,7 @@ public interface SqlDialect {
     String deleteLimit(int rows);
 
     /**
-     * Reports whether data definition participates in the enclosing
-     * transaction. When false, the migration runner relies on per-operation
-     * idempotency instead of rollback.
+     * Reports whether data definition participates in the enclosing transaction. When false, the migration runner relies on per-operation idempotency instead of rollback.
      *
      * @return {@code true} when data definition is transactional
      */

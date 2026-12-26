@@ -5,11 +5,9 @@ import org.synergyst.minutiae.time.DurationSpec;
 import java.util.Set;
 
 /**
- * Reusable {@link ParamValidator} factories covering the parameter shapes used
- * by the annotation catalogue.
+ * Reusable {@link ParamValidator} factories covering the parameter shapes used by the annotation catalogue.
  *
- * <p>Each factory returns a stateless validator. Diagnostics name the offending
- * constraint precisely so that configuration and command errors are actionable.
+ * <p>Each factory returns a stateless validator. Diagnostics name the offending constraint precisely so that configuration and command errors are actionable.
  */
 public final class ParamSchemas {
 
@@ -94,10 +92,7 @@ public final class ParamSchemas {
     }
 
     /**
-     * Accepts the evidence schema: no parameters (implicitly required), a single
-     * positional {@code required}, or named parameters constrained to
-     * {@code url} and {@code type} with {@code url} mandatory. Positional and
-     * named forms are mutually exclusive.
+     * Accepts the evidence schema: no parameters (implicitly required), a single positional {@code required}, or named parameters constrained to {@code url} and {@code type} with {@code url} mandatory. Positional and named forms are mutually exclusive.
      */
     public static ParamValidator evidence() {
         return a -> {

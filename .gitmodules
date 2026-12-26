@@ -1,3 +1,6 @@
 [submodule "minutiae-enf.github.io"]
 	path = minutiae-enf.github.io
 	url = https://github.com/minutiae-enf/minutiae-enf.github.io
+[submodule "alam-analyzer"]
+	path = alam-analyzer
+	url = https://github.com/shorekeeper/alam-analyzer

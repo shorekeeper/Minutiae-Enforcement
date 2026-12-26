@@ -15,19 +15,9 @@ import java.util.List;
 /**
  * Poller of scheduled sanction reviews.
  *
- * <p>A sanction issued with the {@code review} annotation carries a review
- * timestamp; once the timestamp passes, the sanction is due for staff
- * attention. The service polls the shared backend on a fixed asynchronous
- * schedule, claims due sanctions transactionally (the claim clears the review
- * mark, so a sanction is reviewed exactly once even across several instances
- * sharing one backend), and dispatches one notification per claimed sanction
- * through the default channels.
+ * <p>A sanction issued with the {@code review} annotation carries a review timestamp; once the timestamp passes, the sanction is due for staff attention. The service polls the shared backend on a fixed asynchronous schedule, claims due sanctions transactionally (the claim clears the review mark, so a sanction is reviewed exactly once even across several instances sharing one backend), and dispatches one notification per claimed sanction through the default channels.
  *
- * <p>The poll runs off the main thread; notification delivery is marshalled
- * by the notification service according to each channel's threading rules. A
- * poll failure is logged and retried on the next cycle; claimed rows whose
- * notification fails are not re-claimed, an accepted trade-off that avoids
- * duplicate review traffic.
+ * <p>The poll runs off the main thread; notification delivery is marshalled by the notification service according to each channel's threading rules. A poll failure is logged and retried on the next cycle; claimed rows whose notification fails are not re-claimed, an accepted trade-off that avoids duplicate review traffic.
  */
 public final class ReviewService implements LifecycleComponent {
 

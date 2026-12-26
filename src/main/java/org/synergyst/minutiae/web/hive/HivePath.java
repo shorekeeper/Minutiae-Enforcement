@@ -7,10 +7,7 @@ import java.util.List;
 /**
  * An immutable, POSIX-like path addressing a Hive key.
  *
- * <p>A path is a sequence of non-empty segments. The root is the empty sequence,
- * rendered {@code "/"}. Parsing splits on {@code '/'} and discards empty
- * segments, so leading, trailing, and repeated separators are tolerated. Paths
- * are value types with structural equality.
+ * <p>A path is a sequence of non-empty segments. The root is the empty sequence, rendered {@code "/"}. Parsing splits on {@code '/'} and discards empty segments, so leading, trailing, and repeated separators are tolerated. Paths are value types with structural equality.
  */
 public final class HivePath {
 

@@ -1,17 +1,20 @@
 package org.synergyst.minutiae.web;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Minimal JSON support with no external dependency.
  *
- * <p>{@link #esc(String)} escapes a string for inclusion in a JSON document.
- * {@link #parseFlat(String)} parses a flat JSON object whose values are strings,
- * numbers, or booleans into a string map, which is sufficient for the panel's
- * small request bodies. Nested structures are not supported by the parser.
+ * <p>{@link #esc(String)} escapes a string for inclusion in a JSON document. {@link #parseFlat(String)} parses one flat JSON object, which is the only shape the panel's request bodies take. The parser is strict: anything that is not exactly one flat object is rejected rather than read in part, so a request is never acted on with half of its fields.
  */
 public final class Json {
+
+    private static final Pattern NUMBER = Pattern.compile("-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?");
 
     private Json() {
     }
@@ -37,7 +40,7 @@ public final class Json {
                 case '\t' -> sb.append("\\t");
                 default -> {
                     if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
+                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
                     } else {
                         sb.append(c);
                     }
@@ -50,75 +53,140 @@ public final class Json {
     /**
      * Parses a flat JSON object into a string map.
      *
+     * <p>String values are unescaped; numbers and booleans are kept in their source form. A member whose value is {@code null} is omitted from the map, so an explicit null and an absent member read the same. Nested objects and arrays, duplicate members, malformed syntax, and trailing content are rejected.
+     *
      * @param body the JSON text
-     * @return the parsed map; empty when the body is not a flat object
+     * @return the members in source order
+     * @throws IllegalArgumentException when the text is not exactly one flat JSON object
      */
     public static Map<String, String> parseFlat(final String body) {
-        final Map<String, String> out = new LinkedHashMap<>();
         if (body == null) {
-            return out;
+            throw new IllegalArgumentException("no body");
         }
-        int i = body.indexOf('{');
-        if (i < 0) {
-            return out;
-        }
-        i++;
+        final Map<String, String> out = new LinkedHashMap<>();
+        final Set<String> seen = new HashSet<>();
         final int n = body.length();
-        while (i < n) {
-            while (i < n && (Character.isWhitespace(body.charAt(i)) || body.charAt(i) == ',')) {
-                i++;
-            }
-            if (i >= n || body.charAt(i) == '}') {
-                break;
-            }
-            if (body.charAt(i) != '"') {
-                break;
-            }
-            final int keyEnd = body.indexOf('"', i + 1);
-            if (keyEnd < 0) {
-                break;
-            }
-            final String key = body.substring(i + 1, keyEnd);
-            i = body.indexOf(':', keyEnd);
-            if (i < 0) {
-                break;
-            }
+        int i = skip(body, 0);
+        if (i >= n || body.charAt(i) != '{') {
+            throw bad("expected '{'", i);
+        }
+        i = skip(body, i + 1);
+        if (i < n && body.charAt(i) == '}') {
             i++;
-            while (i < n && Character.isWhitespace(body.charAt(i))) {
-                i++;
+        } else {
+            while (true) {
+                i = skip(body, i);
+                final StringBuilder key = new StringBuilder(16);
+                i = skip(body, string(body, i, key));
+                if (i >= n || body.charAt(i) != ':') {
+                    throw bad("expected ':'", i);
+                }
+                i = skip(body, i + 1);
+                if (i >= n) {
+                    throw bad("expected a value", i);
+                }
+                final char c = body.charAt(i);
+                final String value;
+                if (c == '"') {
+                    final StringBuilder text = new StringBuilder(32);
+                    i = string(body, i, text);
+                    value = text.toString();
+                } else if (c == '{' || c == '[') {
+                    throw bad("nested values are not supported", i);
+                } else {
+                    final int start = i;
+                    while (i < n && ",} \t\r\n".indexOf(body.charAt(i)) < 0) {
+                        i++;
+                    }
+                    final String token = body.substring(start, i);
+                    if (token.equals("null")) {
+                        value = null;
+                    } else if (token.equals("true") || token.equals("false") || NUMBER.matcher(token).matches()) {
+                        value = token;
+                    } else {
+                        throw bad("invalid literal", start);
+                    }
+                }
+                if (!seen.add(key.toString())) {
+                    throw bad("duplicate member", i);
+                }
+                if (value != null) {
+                    out.put(key.toString(), value);
+                }
+                i = skip(body, i);
+                if (i < n && body.charAt(i) == ',') {
+                    i++;
+                    continue;
+                }
+                if (i < n && body.charAt(i) == '}') {
+                    i++;
+                    break;
+                }
+                throw bad("expected ',' or '}'", i);
+            }
+        }
+        if (skip(body, i) != n) {
+            throw bad("content after the object", i);
+        }
+        return out;
+    }
+
+    /** Reads the string literal opening at {@code i} into {@code out} and returns the index after its closing quote. */
+    private static int string(final String s, final int at, final StringBuilder out) {
+        final int n = s.length();
+        if (at >= n || s.charAt(at) != '"') {
+            throw bad("expected a string", at);
+        }
+        int i = at + 1;
+        while (i < n) {
+            final char c = s.charAt(i++);
+            if (c == '"') {
+                return i;
+            }
+            if (c < 0x20) {
+                throw bad("control character in a string", i - 1);
+            }
+            if (c != '\\') {
+                out.append(c);
+                continue;
             }
             if (i >= n) {
                 break;
             }
-            final String value;
-            if (body.charAt(i) == '"') {
-                final StringBuilder sb = new StringBuilder();
-                i++;
-                while (i < n && body.charAt(i) != '"') {
-                    char c = body.charAt(i);
-                    if (c == '\\' && i + 1 < n) {
-                        i++;
-                        c = switch (body.charAt(i)) {
-                            case 'n' -> '\n';
-                            case 't' -> '\t';
-                            case 'r' -> '\r';
-                            default -> body.charAt(i);
-                        };
+            final char e = s.charAt(i++);
+            switch (e) {
+                case '"', '\\', '/' -> out.append(e);
+                case 'b' -> out.append('\b');
+                case 'f' -> out.append('\f');
+                case 'n' -> out.append('\n');
+                case 'r' -> out.append('\r');
+                case 't' -> out.append('\t');
+                case 'u' -> {
+                    if (i + 4 > n) {
+                        throw bad("truncated unicode escape", i);
                     }
-                    sb.append(c);
-                    i++;
+                    try {
+                        out.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
+                    } catch (final NumberFormatException invalid) {
+                        throw bad("invalid unicode escape", i);
+                    }
+                    i += 4;
                 }
-                i++;
-                value = sb.toString();
-            } else {
-                final int start = i;
-                while (i < n && body.charAt(i) != ',' && body.charAt(i) != '}') {
-                    i++;
-                }
-                value = body.substring(start, i).trim();
+                default -> throw bad("invalid escape", i - 1);
             }
-            out.put(key, value);
         }
-        return out;
+        throw bad("unterminated string", at);
+    }
+
+    private static int skip(final String s, final int from) {
+        int i = from;
+        while (i < s.length() && " \t\r\n".indexOf(s.charAt(i)) >= 0) {
+            i++;
+        }
+        return i;
+    }
+
+    private static IllegalArgumentException bad(final String what, final int at) {
+        return new IllegalArgumentException(what + " at offset " + at);
     }
 }

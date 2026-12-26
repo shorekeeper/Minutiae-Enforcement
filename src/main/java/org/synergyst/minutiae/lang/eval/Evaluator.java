@@ -24,28 +24,11 @@ import java.util.regex.PatternSyntaxException;
 /**
  * Compile-time evaluator of an elaborated compilation unit.
  *
- * <p>Declarations are evaluated in source order against a monotonically
- * growing root environment. Constant, matrix, and transform declarations bind
- * their values by name. Template declarations remain symbolic; every
- * instantiation site evaluates its arguments, selects the first matching
- * specialisation in declaration order (a fixed argument matches by structural
- * value equality, a range argument by inclusive bounds, the wildcard matches
- * anything), verifies every primary constraint under the bound parameters, and
- * evaluates the selected body in a child environment binding all parameters;
- * results are memoised per template by canonical argument key. Rule
- * declarations reduce their trigger expressions to data, validate the trigger
- * shape against the declared event list, and capture guard and verdict values.
- * Expansion declarations apply a transform value element-wise over a matrix
- * value, collecting produced layout descriptors and rules. Automaton
- * declarations resolve to ordered rule lists.
+ * <p>Declarations are evaluated in source order against a monotonically growing root environment. Constant, matrix, and transform declarations bind their values by name. Template declarations remain symbolic; every instantiation site evaluates its arguments, selects the first matching specialisation in declaration order (a fixed argument matches by structural value equality, a range argument by inclusive bounds, the wildcard matches anything), verifies every primary constraint under the bound parameters, and evaluates the selected body in a child environment binding all parameters; results are memoised per template by canonical argument key. Rule declarations reduce their trigger expressions to data, validate the trigger shape against the declared event list, and capture guard and verdict values. Expansion declarations apply a transform value element-wise over a matrix value, collecting produced layout descriptors and rules. Automaton declarations resolve to ordered rule lists.
  *
- * <p>Guard and verdict bodies are captured, never executed. All arithmetic is
- * checked: integer overflow, division by zero, negative duration results, and
- * negative duration scale factors are positioned errors. Application depth is
- * bounded; exceeding the bound is an error rather than a stack fault.
+ * <p>Guard and verdict bodies are captured, never executed. All arithmetic is checked: integer overflow, division by zero, negative duration results, and negative duration scale factors are positioned errors. Application depth is bounded; exceeding the bound is an error rather than a stack fault.
  *
- * <p>A declaration that fails evaluation is reported and skipped; siblings
- * evaluate normally. No throwable escapes {@link #run}.
+ * <p>A declaration that fails evaluation is reported and skipped; siblings evaluate normally. No throwable escapes {@link #run}.
  */
 public final class Evaluator {
 
@@ -60,12 +43,13 @@ public final class Evaluator {
         }
     }
 
-    /** Residual artifacts of one evaluated compilation unit. */
+    /** Residual artifacts of one evaluated compilation unit. {@code priorities} maps each resolved automaton to its declared dispatch priority. */
     public record Output(Map<String, Value> constants,
                          List<Value.RecordV> layouts,
                          LinkedHashMap<String, Value.RuleV> rules,
                          List<Value.RuleV> expandedRules,
-                         LinkedHashMap<String, List<Value.RuleV>> automata) {
+                         LinkedHashMap<String, List<Value.RuleV>> automata,
+                         Map<String, Integer> priorities) {
     }
 
     private final ElabTables tables;
@@ -78,6 +62,7 @@ public final class Evaluator {
     private final LinkedHashMap<String, Value.RuleV> rules = new LinkedHashMap<>();
     private final List<Value.RuleV> expandedRules = new ArrayList<>();
     private final LinkedHashMap<String, List<Value.RuleV>> automata = new LinkedHashMap<>();
+    private final Map<String, Integer> priorities = new HashMap<>();
     private final Map<String, Map<String, Value>> instantiationMemo = new HashMap<>();
 
     private int depth;
@@ -107,7 +92,7 @@ public final class Evaluator {
             }
         }
         return new Output(Map.copyOf(ev.constants), List.copyOf(ev.layouts),
-                ev.rules, List.copyOf(ev.expandedRules), ev.automata);
+                ev.rules, List.copyOf(ev.expandedRules), ev.automata, Map.copyOf(ev.priorities));
     }
 
     // ------------------------------------------------------------------
@@ -117,8 +102,7 @@ public final class Evaluator {
     private void evalDecl(final Decl d) {
         switch (d) {
             case Decl.Import ignored -> {
-                // Imports are spliced before elaboration; an accepted one cannot
-                // reach evaluation.
+                // Imports are spliced before elaboration; an accepted one cannot reach evaluation.
             }
             case Decl.Const c -> {
                 final Value v = eval(c.init(), global);
@@ -151,7 +135,7 @@ public final class Evaluator {
                 final Symbol.RuleSym sym = (Symbol.RuleSym) requireSymbol(r.name());
                 final Value.RuleV rv = buildRule(r.name(), sym.type().events(),
                         r.trigger(), r.guard(), r.verdict(), r.pos());
-                rules.put(r.name(), rv);
+                rules.put(r.name(), rv.withExclusive(r.exclusive()));
             }
             case Decl.Expand x -> evalExpand(x);
             case Decl.Automaton a -> evalAutomaton(a);
@@ -170,7 +154,7 @@ public final class Evaluator {
         validateTrigger(trigger, events, pos);
         final Value guard = eval(guardE, global);
         final Value verdict = eval(verdictE, global);
-        return new Value.RuleV(name, events, trigger, guard, verdict);
+        return new Value.RuleV(name, events, trigger, guard, verdict, false);
     }
 
     private void validateTrigger(final Value.VariantV trigger, final List<Type.Event> events,
@@ -182,6 +166,13 @@ public final class Evaluator {
                             + " declares " + events.size());
                     throw Abort.INSTANCE;
                 }
+            }
+            case "Cooled" -> {
+                if (events.size() != 1) {
+                    error("V001", pos, "a cooled trigger observes exactly one event; the rule declares " + events.size());
+                    throw Abort.INSTANCE;
+                }
+                requirePositiveSpan(((Value.DurV) trigger.field(0)).value(), pos);
             }
             case "Repeated" -> {
                 if (events.size() != 1) {
@@ -284,9 +275,7 @@ public final class Evaluator {
                 case Decl.Automaton.Use u -> {
                     final Value.RuleV r = rules.get(u.rule());
                     if (r == null) {
-                        // The rule failed evaluation and its diagnostic is already
-                        // reported; an automaton over a missing member cannot be
-                        // resolved and is abandoned without a second report.
+                        // The rule failed evaluation and its diagnostic is already reported; an automaton over a missing member cannot be resolved and is abandoned without a second report.
                         throw Abort.INSTANCE;
                     }
                     if (current.putIfAbsent(u.rule(), r) != null) {
@@ -317,6 +306,7 @@ public final class Evaluator {
             }
         }
         automata.put(a.name(), List.copyOf(current.values()));
+        priorities.put(a.name(), a.priority());
     }
 
     // ------------------------------------------------------------------
@@ -572,7 +562,7 @@ public final class Evaluator {
                 }
                 validateTrigger(trigger, r.type().events(), lit.pos());
                 yield new Value.RuleV(null, r.type().events(), trigger,
-                        byName.get("guard"), byName.get("verdict"));
+                        byName.get("guard"), byName.get("verdict"), false);
             }
         };
     }
@@ -601,8 +591,7 @@ public final class Evaluator {
             }
             return eval(arm.body(), env);
         }
-        // Exhaustiveness is proven at elaboration; reaching this point is an
-        // internal inconsistency, reported rather than thrown raw.
+        // Exhaustiveness is proven at elaboration; reaching this point is an internal inconsistency, reported rather than thrown raw.
         error("V013", m.pos(), "no match arm accepted the subject value");
         throw Abort.INSTANCE;
     }
@@ -667,10 +656,11 @@ public final class Evaluator {
             case NE -> new Value.BoolV(!Value.equal(l, r));
             case MATCHES -> {
                 final String text = ((Value.TextV) l).value();
-                final String pattern = ((Value.TextV) r).value();
+                final java.util.regex.Pattern compiled = tables.patternOf.get(b);
                 try {
-                    yield new Value.BoolV(java.util.regex.Pattern
-                            .compile(pattern).matcher(text).find());
+                    // Only a computed operand is compiled here; a literal pattern was compiled during elaboration.
+                    yield new Value.BoolV((compiled != null ? compiled
+                            : java.util.regex.Pattern.compile(((Value.TextV) r).value())).matcher(text).find());
                 } catch (final PatternSyntaxException ex) {
                     error("V015", b.pos(), "invalid text pattern: " + ex.getDescription());
                     throw Abort.INSTANCE;
@@ -820,8 +810,7 @@ public final class Evaluator {
     // ------------------------------------------------------------------
 
     private Symbol requireSymbol(final String name) {
-        // Declarations reaching evaluation were accepted by elaboration and
-        // therefore carry their symbols; absence is an internal inconsistency.
+        // Declarations reaching evaluation were accepted by elaboration and therefore carry their symbols; absence is an internal inconsistency.
         final Symbol s = symbols.get(name);
         if (s == null) {
             throw Abort.INSTANCE;

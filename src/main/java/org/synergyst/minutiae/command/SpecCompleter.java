@@ -25,41 +25,21 @@ import java.util.function.Supplier;
 /**
  * Context-sensitive completer for the {@code /enforce <spec>} grammar.
  *
- * <p>The completer reconstructs the partial command state from the tokens
- * already typed and suggests only what is grammatically and semantically
- * admissible next. The state comprises: whether a target token is present,
- * the bound layout key, the annotation names already applied, the override
- * keys already applied, and the measure directive if one was typed. State
- * reconstruction is lenient: a token stream that fails to tokenise (an
- * unterminated quote mid-typing) degrades to the empty state rather than
- * suppressing completion.
+ * <p>The completer reconstructs the partial command state from the tokens already typed and suggests only what is grammatically and semantically admissible next. The state comprises: whether a target token is present, the bound layout key, the annotation names already applied, the override keys already applied, and the measure directive if one was typed. State reconstruction is lenient: a token stream that fails to tokenise (an unterminated quote mid-typing) degrades to the empty state rather than suppressing completion.
  *
  * <p>Dispatch on the trailing token:
  * <ul>
- *   <li>{@code ::} prefix - invocable layout keys, offered only while no
- *       layout and no measure directive is present;</li>
- *   <li>{@code @name(} or {@code !@name(} - parameter values selected by the
- *       annotation's {@link ParamHint}; list-valued hints complete the
- *       fragment after the last top-level comma;</li>
- *   <li>{@code @} or {@code !@} - annotation names not already present; the
- *       negated form is narrowed to the bound layout's own annotations, since
- *       negation removes layout-supplied tokens only;</li>
- *   <li>{@code key=} - override values; duration exemplars for
- *       {@code duration=}, nothing for free-text keys;</li>
+ *   <li>{@code ::} prefix - invocable layout keys, offered only while no layout and no measure directive is present;</li>
+ *   <li>{@code @name(} or {@code !@name(} - parameter values selected by the annotation's {@link ParamHint}; list-valued hints complete the fragment after the last top-level comma;</li>
+ *   <li>{@code @} or {@code !@} - annotation names not already present; the negated form is narrowed to the bound layout's own annotations, since negation removes layout-supplied tokens only;</li>
+ *   <li>{@code key=} - override values; duration exemplars for {@code duration=}, nothing for free-text keys;</li>
  *   <li>plain token, no target yet - online player names;</li>
- *   <li>plain token, target present - a curated next-step menu derived from
- *       what the resolver still requires: layout keys and measure directives
- *       while no measure source exists, duration exemplars while a temporal
- *       measure lacks a duration, and the common modifiers.</li>
+ *   <li>plain token, target present - a curated next-step menu derived from what the resolver still requires: layout keys and measure directives while no measure source exists, duration exemplars while a temporal measure lacks a duration, and the common modifiers.</li>
  * </ul>
  *
- * <p>The framework applies case-insensitive prefix filtering and the client
- * sorts suggestions lexicographically; the completer controls the candidate
- * set only, not its presentation order.
+ * <p>The framework applies case-insensitive prefix filtering and the client sorts suggestions lexicographically; the completer controls the candidate set only, not its presentation order.
  *
- * <p>The completer is stateless between invocations, performs no I/O, and
- * reads only immutable registries, the recent-identifier ring, and the
- * online-player set; it is safe on the suggestion path at keystroke rate.
+ * <p>The completer is stateless between invocations, performs no I/O, and reads only immutable registries, the recent-identifier ring, and the online-player set; it is safe on the suggestion path at keystroke rate.
  */
 public final class SpecCompleter {
 
@@ -101,8 +81,7 @@ public final class SpecCompleter {
      * @param layoutKey        the bound layout key, or null
      * @param annotationNames  annotation names already applied
      * @param overrideKeys     override keys already applied
-     * @param measureDirective the measure from an {@code @measure(...)} token,
-     *                         or null
+     * @param measureDirective the measure from an {@code @measure(...)} token, or null
      */
     private record SpecState(boolean hasTarget,
                              String layoutKey,
@@ -218,8 +197,7 @@ public final class SpecCompleter {
         final AnnotationCatalog catalog = annotations.catalog();
         final List<String> out = new ArrayList<>(catalog.size());
         if (sigil.equals("!@")) {
-            // Negation removes layout-supplied annotations; only the bound
-            // layout's own names are meaningful targets.
+            // Negation removes layout-supplied annotations; only the bound layout's own names are meaningful targets.
             final Layout layout = st.layoutKey() != null ? layouts.get(st.layoutKey()) : null;
             if (layout == null) {
                 return out;
@@ -247,10 +225,7 @@ public final class SpecCompleter {
         if (spec == null) {
             return List.of();
         }
-        // The base is everything up to the fragment under the cursor: the text
-        // through the last top-level comma (or the opening parenthesis) plus
-        // any whitespace the user typed after it, so a candidate formed as
-        // base + value remains a prefix-extension of the partial.
+        // The base is everything up to the fragment under the cursor: the text through the last top-level comma (or the opening parenthesis) plus any whitespace the user typed after it, so a candidate formed as base + value remains a prefix-extension of the partial.
         final String base = paramBase(p);
         return switch (spec.hint()) {
             case MEASURE -> closed(base, measureNames());
@@ -386,9 +361,7 @@ public final class SpecCompleter {
     }
 
     /**
-     * Locates the first top-level equals sign: outside double quotes and
-     * outside parentheses. Mirrors the classification used by the command
-     * parser so completion and parsing agree on what constitutes an override.
+     * Locates the first top-level equals sign: outside double quotes and outside parentheses. Mirrors the classification used by the command parser so completion and parsing agree on what constitutes an override.
      *
      * @param s the token text
      * @return the index of the equals sign, or {@code -1}

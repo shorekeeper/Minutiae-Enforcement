@@ -15,23 +15,15 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * Fixed-capacity JDBC connection pool.
  *
- * <p>All connections are opened eagerly at construction and the pool never grows
- * beyond its configured capacity. Idle connections are held in a stack; the most
- * recently released connection is reused first, maximising driver-side cache
- * locality. A borrow that cannot be satisfied within the acquisition timeout
- * fails with a {@link StorageException} rather than blocking indefinitely.
+ * <p>All connections are opened eagerly at construction and the pool never grows beyond its configured capacity. Idle connections are held in a stack; the most recently released connection is reused first, maximising driver-side cache locality. A borrow that cannot be satisfied within the acquisition timeout fails with a {@link StorageException} rather than blocking indefinitely.
  *
- * <p>When validation on borrow is enabled, a connection is probed before it is
- * handed out and replaced when the probe fails. A server-side idle timeout
- * silently closes long-lived connections, so validation is required on any
- * network-backed backend to prevent a stale connection from surfacing as a
- * spurious operation failure.
+ * <p>When validation on borrow is enabled, a connection is probed before it is handed out and replaced when the probe fails. A server-side idle timeout silently closes long-lived connections, so validation is required on any network-backed backend to prevent a stale connection from surfacing as a spurious operation failure.
  *
- * <p>Session preparation is delegated to the dialect, which applies the
- * backend's journal, isolation, and lock-wait settings.
+ * <p>Capacity is an invariant: every slot taken by a borrow comes back, whatever the borrow's outcome. When a replacement cannot be opened, the slot returns holding the closed connection, the borrow fails, and the next borrow of that slot attempts the replacement again, so the pool recovers by itself once the backend is reachable. A connection is held in the idle stack at most once: releasing a connection that is already idle is ignored, since handing one physical connection to two borrowers would interleave their transactions.
  *
- * <p>Access to the free list is guarded by a single lock; the pool is safe for
- * concurrent borrow and release.
+ * <p>Session preparation is delegated to the dialect, which applies the backend's journal, isolation, and lock-wait settings.
+ *
+ * <p>Access to the idle stack is guarded by a single lock; the pool is safe for concurrent borrow and release.
  */
 public final class ConnectionPool implements AutoCloseable {
 
@@ -90,11 +82,10 @@ public final class ConnectionPool implements AutoCloseable {
     }
 
     /**
-     * Borrows a connection, waiting up to the acquisition timeout for one to
-     * become available.
+     * Borrows a connection, waiting up to the acquisition timeout for one to become available.
      *
      * @return a pooled connection; must be returned via {@link #release}
-     * @throws StorageException if the pool is closed or the timeout elapses
+     * @throws StorageException if the pool is closed, the timeout elapses, or a failed connection cannot be replaced
      */
     public Connection borrow() {
         final Connection candidate = take();
@@ -110,7 +101,14 @@ public final class ConnectionPool implements AutoCloseable {
         }
         log.warn("pool", "replacing a connection that failed validation");
         closeQuietly(candidate);
-        final Connection replacement = open();
+        final Connection replacement;
+        try {
+            replacement = open();
+        } catch (final RuntimeException unreachable) {
+            // The slot goes back holding the closed connection: it fails validation on its next borrow, which retries the replacement. Dropping the slot here would shrink the pool by one on every outage.
+            release(candidate);
+            throw unreachable;
+        }
         lock.lock();
         try {
             for (int i = 0; i < all.length; i++) {
@@ -149,7 +147,7 @@ public final class ConnectionPool implements AutoCloseable {
     }
 
     /**
-     * Returns a connection to the pool and signals one waiting borrower.
+     * Returns a connection to the pool and signals one waiting borrower. Releasing a connection that is already idle has no effect.
      *
      * @param connection a connection previously obtained from {@link #borrow}
      */
@@ -162,6 +160,13 @@ public final class ConnectionPool implements AutoCloseable {
             if (closed) {
                 closeQuietly(connection);
                 return;
+            }
+            // Identity scan over at most the pool capacity. A second push of the same connection would let two borrowers share one physical connection.
+            for (final Connection idle : free) {
+                if (idle == connection) {
+                    log.warn("pool", "connection released twice; the second release is ignored");
+                    return;
+                }
             }
             free.push(connection);
             available.signal();

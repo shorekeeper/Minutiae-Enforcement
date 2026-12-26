@@ -1,0 +1,396 @@
+// =====================================================================================================================
+// Unit walkthrough. Planner.plan drives six phases over one diagnostic collection. A later phase runs only when the earlier ones reported no error, so the unit yields a complete UnitPlan or none.
+//
+//   1 Lexing         Lexer.lex. Single pass, maximal munch, tokens in a structure-of-arrays buffer. Refinements this unit relies on: "P.2.4" is one RULE_ID token; "30m" and "7d" are DURATION tokens; "7d..30d" and "0..14" lex as literal DOTDOT literal, because a '.' starts a real fraction only when a digit follows it; "0.95" is REAL.
+//   2 Parsing        Parser.parse. Recursive descent, one Decl per top-level form; a syntax error abandons that declaration only and resynchronises on the next declaration keyword. Two speculative frames: every '(' in primary position is tried as a lambda parameter list, every '<' after a bare name or path as an instantiation argument list.
+//     Imports        None declared. Imports.resolve returns the list unchanged, the unit is flat, and every positioned diagnostic carries a source snippet.
+//   3 Elaboration    Elaborator.run. Source order, declaration before use (a forward reference is E001). Bidirectional typing without coercion, one effect allowance per position (PURE or QUERY), match totality. Facts go to identity-keyed side tables: typeOf, refOf, memberKind, ctorOf, lambdaParams, patternOf.
+//   4 Normalisation  Evaluator.run. Constants, the matrix and the transforms evaluate; templates stay symbolic; each rule reduces its trigger to data and captures guard and verdict as closures without running them; expand stamps layouts; automata resolve to ordered rule lists.
+//   5 Verification   Verifier.verify and SanctionVerifier. Layout invariants (R001-R005), rule literals (R001), literal patterns (R010), every Sanction literal reachable from a verdict (R006-R009, R011). A sanction issued under a layout is recorded as a LayoutUse.
+//   6 Lowering       Lowering. RuleV -> RulePlan, Trigger variant -> TriggerPlan, Layout record -> LayoutDefinition. It has no failure modes of its own.
+//     Binding        AlamService.load, second phase, after every unit passed 1-6. LayoutBinding checks each LayoutUse (R012, R009, R011, R013, R006) against the layouts compiled from layouts.yml plus the definitions stamped by the standing units.
+// =====================================================================================================================
+
+// const-decl = "const" type IDENT "=" expr ";"        type = IDENT [ "<" type { "," type } ">" ] { "[" "]" }
+// Elab: the initializer is checked against the declared type under PURE. Int and Real never coerce, so a Real constant needs a REAL literal. "Text[]" resolves to ListT(Text); the brace literal is a ListLit because the token after '{' is not '.', and each item is checked against the element type.
+// Eval: each value is bound in the root Env. Rule closures created below capture that Env, so a constant is read through the closure chain at dispatch; it is not inlined into plans.
+
+const Int MIN_BOOK_PAGES = 15;
+const Real HIGH_EVASION = 0.95;
+const Real MID_EVASION = 0.80;
+const Real LOW_EVASION = 0.60;
+const Text[] SENSITIVE_CMDS = { "op", "deop", "lp", "luckperms", "pex", "stop" };
+
+// schema-decl = "schema" IDENT "{" { type IDENT ";" } "}"
+// Parse: "Rule", "Measure" and "Duration" are IDENT tokens (keywords are lowercase), and the field-name position admits keywords as plain names.
+// Elab: in the type namespace "Duration" is the primitive finite span, not the Duration:: sum, and "Rule" without arguments is the rule-identifier primitive. The declaration registers Rec(TierRow) with six ordered mandatory fields; a duplicate field or a collision with a built-in type name is E014. A schema has no runtime artifact.
+schema TierRow {
+    Text suffix;
+    Rule cite;
+    Text label;
+    Measure measure;
+    Duration base;
+    Int factor;
+}
+
+// transform-decl = "transform" "<" type "->" type ">" IDENT "=" expr ";"        update = postfix "with" "{" record-body "}"
+// Parse: "(r) ->" is accepted by the speculative lambda frame (identifiers, ')', '->').
+// Elab: the lambda is checked against Func([TierRow], TierRow, PURE), which is what types r. "with" requires a record base and checks every initializer against its field type (E004 for an unknown field). lower, trim, min, max are intrinsics: they are typed by a dedicated rule at the call site, and min/max require both operands of one ordered type (Duration for .base, Int for .factor).
+// Eval: the declaration binds a ClosureV; the body runs only when an expansion applies it. Per row: suffix is trimmed and lowercased, base is clamped to [10m, 7d], factor is at least 2.
+transform<TierRow -> TierRow> clamp_tier = (r) -> r with {
+    .suffix = lower(trim(r.suffix)),
+    .base   = max(10m, min(r.base, 7d)),
+    .factor = max(2, r.factor),
+};
+
+// construct = ( IDENT | path | inst ) "{" record-body "}"        match-expr = "match" "(" expr ")" "{" arm { "," arm } [ "," ] "}"        arm = pattern [ "where" expr ] "=>" expr
+// Elab: Layout is a total record descriptor; all seven fields are mandatory (E005 lists the missing ones). Each match is elaborated in check mode: the field type is pushed into every arm body. The subject is the Measure sum, so patterns are two-segment paths naming nullary constructors, and the unguarded '_' arm makes the match total (E011 without it). "Duration::Fixed(x)" is positional construction of a variant with fields; "Duration::Permanent" is a nullary constructor value.
+// Arithmetic: "Duration * Int" yields Duration and "Int * Int" yields Int. In "r.base * (r.factor * 2)" the '(' is first tried as a lambda parameter list, fails on '.', the cursor is restored, and a grouped expression is parsed. Evaluation uses checked arithmetic (V006 on overflow, V008 on a negative factor).
+// The .duration match exists because of R002: a temporal measure requires Duration::Fixed with a positive span, and every other measure requires Duration::Permanent.
+transform<TierRow -> Layout> to_layout = (r) -> Layout {
+    .key         = concat("auto_", r.suffix),
+    .rule        = r.cite,
+    .reason      = r.label,
+    .measure     = r.measure,
+    .duration    = match (r.measure) {
+        Measure::WARN    => Duration::Permanent,
+        Measure::CENSURE => Duration::Permanent,
+        Measure::KICK    => Duration::Permanent,
+        Measure::CUSTODY => Duration::Permanent,
+        _                => Duration::Fixed(r.base),
+    },
+    .escalation  = match (r.measure) {
+        Measure::MUTE       => Escalation::Steps({
+            Duration::Fixed(r.base),
+            Duration::Fixed(r.base * r.factor),
+            Duration::Fixed(r.base * (r.factor * 2)),
+        }),
+        Measure::QUARANTINE => Escalation::Steps({
+            Duration::Fixed(r.base),
+            Duration::Fixed(r.base * r.factor),
+        }),
+        _                   => Escalation::None,
+    },
+    .annotations = {
+        Annotation::Escalate,
+        Annotation::Notify("staff"),
+    },
+};
+
+// matrix-decl = "matrix" "<" type ">" IDENT "{" { "row" "(" [ expr { "," expr } ] ")" ";" } "}"
+// Elab: the schema must be a record; each row must supply exactly as many cells as the schema has fields (E008), and each cell is checked positionally against its field type under PURE. The name is typed as TierRow[].
+// Eval: the matrix is bound as a ListV of RecordV, one per row, in source order.
+matrix<TierRow> auto_tiers {
+    row("  CHAT_ABUSE ", P.2.4, "Automated chat abuse ladder", Measure::MUTE, 30m, 3);
+    row("world_tamper", P.3.1, "Automated terrain tamper hold", Measure::QUARANTINE, 1h, 4);
+}
+
+// expand-decl = "expand" expr ";"        The expression must be a single-argument application (P007, E023).
+// Elab: "to_layout.clamp_tier" is one Member node. Its receiver is a pure unary function, so the node is elaborated as COMPOSE, not FIELD: clamp_tier must be a pure unary function whose result is assignable to the receiver's parameter (E016). The composition has type Func([TierRow], Layout, PURE); an expansion must produce Layout or Rule values, and the argument is checked against TierRow[].
+// Eval: for each row, to_layout(clamp_tier(row)). The two records produced:
+//   auto_chat_abuse     rule P.2.4, MUTE,       Fixed(30m), Steps { 30m, 1h30m, 3h }, { Escalate, Notify("staff") }
+//   auto_world_tamper   rule P.3.1, QUARANTINE, Fixed(1h),  Steps { 1h, 4h },         { Escalate, Notify("staff") }
+// A key produced twice within the unit is V016.
+// Verify: R001 the cited rule exists; R002 the measure-duration invariant; R003 the ladder is non-empty, every rung positive, only the last may be permanent; R004 the key is non-blank; R005 only configuration-scoped annotations.
+// Lower: one LayoutDefinition per record: not private, no parent, the Fixed span as duration, the rungs as ladder, the annotations as the tokens @escalate and @notify(staff).
+// Publication: stamped definitions are merged after layouts.yml. A key the file already defines wins there, the stamped definition is dropped with a warning, and the rules below are then bound against the file's layout.
+expand to_layout.clamp_tier(auto_tiers);
+
+// template-decl = "template" "<" type IDENT { "," type IDENT } ">" [ "where" "{" expr ";" { expr ";" } "}" ] ( "verdict" | "guard" ) IDENT "=" expr ";"
+// "where" has three syntactic roles; two occur here. After the parameter list it opens the constraint block. After a complete expression and directly before '{' it opens a binding block, which binds looser than every operator: p scopes over the whole conjunction. The block belongs to the lambda body, because a lambda body is parsed by the full expr production.
+// Elab: admissible parameter types are Measure, Annotation, Escalation, the Duration term, Duration, Int, Text, Rule and single-level lists of these (E028). Constraints are Bool under PURE. A guard template body is checked against Func([Event], Bool, QUERY): e is the base Event, so only e.subject and e.subject_name are readable, and the lambda body receives QUERY from that function type, which admits precedent().
+// Eval: a template is not evaluated at its declaration. Every instantiation site of this unit sits inside a guard or verdict lambda, so it is performed by the runtime interpreter on first dispatch and memoised per template and canonical argument key. The constraints are therefore tested at that point: a violation is an Interp.Failure (GUARD_ERROR in a guard, VERDICT_ERROR in a verdict). V003 is reported at load only for a site evaluated at compile time.
+template<Rule R, Int LO, Int HI>
+where {
+    LO >= 0;
+    HI >= LO;
+}
+guard prior_band = (e) -> p >= LO && p <= HI
+    where { p = precedent(e.subject, R) };
+
+// template-spec = "template" "<" ">" ( "verdict" | "guard" ) IDENT "<" sarg { "," sarg } ">" "=" expr ";"        sarg = "_" | add-expr [ ".." add-expr ]
+// Parse: specialisation arguments use the additive grammar, so the closing '>' is never consumed as an operator. Written as ">=" without a space, the fused GE token is split into '>' and a pending '='.
+// Elab: the argument count must equal the primary's parameter count (E018) and the kind must match (E017). A fixed argument is checked against the parameter type. The body is elaborated with every primary parameter in scope, which is why R is readable although its position is the wildcard.
+// Selection: on instantiation the specialisations are tried in declaration order and the first match wins; a fixed argument matches by structural value equality. The primary constraints still govern a specialised instantiation. prior_band<P.2.4, 0, 0> selects this body; prior_band<P.2.4, 1, 100> selects the primary.
+// Parse note: '<' after a call result, as in "fingerprint_score(e.subject) < 0.50", is always the relational operator; instantiation is tried only after a bare name or path.
+// Dispatch note: precedent() and fingerprint_score() read a cache and return 0 and 0.0 on a miss while the fill is pending, so this body holds on a miss and the primary body with LO >= 1 does not.
+template<> guard prior_band<_, 0, 0> = (e) ->
+    precedent(e.subject, R) == 0 && fingerprint_score(e.subject) < 0.50;
+
+// Elab: a verdict template body is checked against Func([Event], Sanction, PURE): a query built-in here is E007. Sanction is a total record of nine fields; absence is spelled by a constructor (Escalation::None, DryRun::InheritSafety), never by omission. text() accepts any primitive or sum value: text(M) renders the constructor name and text(D) the compact duration form.
+// Verify: a Sanction literal inside a template is checked once per distinct argument vector that reaches it, with M and D bound to the instantiation arguments; the instantiation sites are listed at the rules.
+template<Measure M, Duration D>
+where {
+    D >= 5m;
+    D <= 30d;
+}
+verdict direct_sanction = (e) -> Sanction {
+    .target      = e.subject,
+    .layout      = "",
+    .cite        = { P.2.1 },
+    .measure     = M,
+    .duration    = Duration::Fixed(D),
+    .escalation  = Escalation::None,
+    .annotations = {
+        Annotation::Notify("staff"),
+        Annotation::Reason(concat("automated ", concat(text(M), concat(" for ", text(D))))),
+    },
+    .attribution = Attribution::System,
+    .dry_run     = DryRun::InheritSafety,
+};
+
+// First specialisation: fixed measure, any duration. WARN is instantaneous, so the body carries Duration::Permanent and does not read D. The primary constraints on D are still tested for the instantiation.
+template<> verdict direct_sanction<Measure::WARN, _> = (e) -> Sanction {
+    .target      = e.subject,
+    .layout      = "",
+    .cite        = { P.2.1 },
+    .measure     = Measure::WARN,
+    .duration    = Duration::Permanent,
+    .escalation  = Escalation::None,
+    .annotations = {
+        Annotation::Notify("staff"),
+        Annotation::Reason("automated warning threshold reached"),
+    },
+    .attribution = Attribution::System,
+    .dry_run     = DryRun::InheritSafety,
+};
+
+// Second specialisation: any measure, an inclusive range. A range argument requires an ordered parameter type (Int, Real, Duration; E042 otherwise). Declaration order decides overlap: <Measure::WARN, 14d> selects the first specialisation.
+// Selection for the sites of this unit:  <SUSPENSION, 14d> and <SUSPENSION, 7d> select this body;  <MUTE, 2h>, <MUTE, 1h>, <MUTE, 6h> select the primary;  <WARN, 5m> selects the first specialisation.
+template<> verdict direct_sanction<_, 7d..30d> = (e) -> Sanction {
+    .target      = e.subject,
+    .layout      = "",
+    .cite        = { P.4.1 },
+    .measure     = M,
+    .duration    = Duration::Fixed(D),
+    .escalation  = Escalation::None,
+    .annotations = {
+        Annotation::Silent,
+        Annotation::Notify("staff"),
+        Annotation::Reason(concat("extended automated sanction: ", text(D))),
+    },
+    .attribution = Attribution::System,
+    .dry_run     = DryRun::InheritSafety,
+};
+
+// rule-decl = "rule" "<" IDENT { "," IDENT } ">" IDENT [ "exclusive" ] "{" "condition" "{" "trigger" "=" expr ";" "guard" "=" expr ";" "}" "=>" "verdict" "=" expr ";" "}"
+// Parse: "exclusive" is a contextual word, recognised only between the rule name and '{'.
+// Elab: every event name must be in the catalogue (E025). The trigger is checked against the Trigger sum under PURE, the guard against Func([E1..En], Bool, QUERY), the verdict against Func([E1..En], Sanction, PURE).
+// Eval: the trigger reduces to a VariantV and its shape is validated against the event list (V001, V002); guard and verdict become ClosureV over the root Env.
+// Lower: RulePlan(name, event kinds, one record shape per event, TriggerPlan, guard, verdict, exclusive).
+// Dispatch gate order: breaker, guard, trigger state, verdict, standard of proof (Evasion only), throttle.
+//
+// This rule. "Trigger::Cooled { .every = 20s }" is record-form construction of a variant: fields are matched by name against the constructor. It lowers to Cooled(20000 ms), partitioned by subject. The guard runs first, so only an occurrence that satisfies it starts the cooldown.
+// Guard: the bindings are sequential, each evaluated once per application under QUERY. The lambda passed to any() is checked against Func([Text], Bool, QUERY) and closes over cmd through the binding frame. The listener supplies command as the lowercased root without the slash and args as the trimmed remainder; the ends_with arm covers namespaced roots such as "minecraft:op".
+// Verdict: select is the ordered conditional; "otherwise" is mandatory (P019) and every branch is checked against Sanction. In "direct_sanction<Measure::SUSPENSION, 14d>(e)" the '<' frame succeeds because the closing '>' is followed by '('. The arguments are checked under PURE, the instantiation has type Func([Event], Sanction, PURE), and passing e relies on the one event subtyping axis: Command is assignable to Event.
+// Verify: the arguments are statically known, so SanctionVerifier selects the bodies evaluation selects: range specialisation, primary, WARN specialisation. All three sanctions have no layout: R006 holds, the system actor needs the measure and count grants plus the grants of Silent and Notify (R009). The trigger accrues no window, so R011 does not apply.
+// exclusive: once guard and trigger hold, the candidates ordered after this rule for the same Command event are not gated. The candidate list is global to the engine, so this reaches Command rules of other units as well.
+rule<Command> priv_probe exclusive {
+    condition {
+        trigger = Trigger::Cooled { .every = 20s };
+        guard   = (e) -> hit && !safe_help
+            where {
+                cmd       = lower(trim(e.command)),
+                arg_line  = lower(trim(e.args)),
+                hit       = any(SENSITIVE_CMDS, (c) -> cmd == c || ends_with(cmd, concat(":", c))),
+                safe_help = arg_line == "help" || starts_with(arg_line, "?"),
+            };
+    }
+    => verdict = (e) -> select {
+        contains(lower(e.args), "* ") || ends_with(lower(trim(e.args)), "*")
+            => direct_sanction<Measure::SUSPENSION, 14d>(e),
+        length(trim(e.args)) > 0
+            => direct_sanction<Measure::MUTE, 2h>(e),
+        otherwise
+            => direct_sanction<Measure::WARN, 5m>(e),
+    };
+}
+
+// Trigger: Repeated requires exactly one declared event, a count in [1, 10000] and a positive finite span (V001). It lowers to Repeated(3, 45000 ms, SUBJECT). The guard runs on every occurrence and only a passing one enters the window; the window is cleared when it triggers.
+// Guard: the leading '(' is tried as a lambda parameter list, fails on '.', and is parsed as a group. '~' sits at relational precedence. Its right operand is a text literal, so the pattern is compiled once at elaboration into patternOf (E043 when malformed) and shared by every dispatch thread; matching uses find(), a substring search. R010 scans the literal for a group under an unbounded quantifier that itself holds one; this pattern has none. prior_band<P.2.4, 0, 0>(e) is a QUERY call, legal under the guard allowance.
+// Verdict: two Sanction literals under the layout "auto_chat_abuse", so two LayoutUse records with the 45s trigger window. Under a layout the fields are read differently:
+//   .cite        an empty list leaves the primary rule to the layout (P.2.4); { P.2.1 } is an additional provision.
+//   .measure     travels as a commutation. WARN is lighter than the layout's MUTE, so binding requires minutiae.commute.mitigate (R009); MUTE equals the layout's measure and needs no grant.
+//   .duration    Duration::Permanent defers the span to the layout, so R006 is not raised for MUTE; the layout must declare a duration, which is checked at binding.
+//   .escalation  Steps only switches escalation on. The list is not transported: the ladder applied is the layout's (30m, 1h30m, 3h). W006 is raised only without a layout.
+// Binding: the layout must exist (R012); the system actor must hold the grants of the layout's own annotations, escalate and notify (R009); the 45s window must not exceed the limitation period of P.2.4, when the rule declares one (R011).
+rule<Chat> base_chat_abuse {
+    condition {
+        trigger = Trigger::Repeated {
+            .count    = 3,
+            .within   = 45s,
+            .group_by = GroupBy::Subject,
+        };
+        guard = (e) -> (e.length > 80 || lower(e.message) ~ "(buy|sell|free)[ _-]*(coins|op|rank)")
+            && prior_band<P.2.4, 0, 0>(e);
+    }
+    => verdict = (e) -> select {
+        e.length <= 100 => Sanction {
+            .target      = e.subject,
+            .layout      = "auto_chat_abuse",
+            .cite        = {},
+            .measure     = Measure::WARN,
+            .duration    = Duration::Permanent,
+            .escalation  = Escalation::None,
+            .annotations = { Annotation::Reason("mild repeated chat spam") },
+            .attribution = Attribution::System,
+            .dry_run     = DryRun::InheritSafety,
+        },
+        otherwise => Sanction {
+            .target      = e.subject,
+            .layout      = "auto_chat_abuse",
+            .cite        = { P.2.1 },
+            .measure     = Measure::MUTE,
+            .duration    = Duration::Permanent,
+            .escalation  = Escalation::Steps({ Duration::Fixed(30m) }),
+            .annotations = { Annotation::Reason("repeated chat abuse") },
+            .attribution = Attribution::System,
+            .dry_run     = DryRun::InheritSafety,
+        },
+    };
+}
+
+// Same pipeline as base_chat_abuse. Differences: Repeated(2, 45000 ms, SUBJECT); prior_band<P.2.4, 1, 100> selects the primary template body; the verdict is a single literal, so one LayoutUse; the same pattern text is a separate Binary node with its own patternOf entry.
+// exclusive: when guard and window hold, lower-priority Chat candidates are not gated for that event. A firing rejected by the standard of proof or by a verdict fault still claims the event; GUARD_FAIL and WINDOW_WAIT do not.
+rule<Chat> repeat_chat_abuse exclusive {
+    condition {
+        trigger = Trigger::Repeated {
+            .count    = 2,
+            .within   = 45s,
+            .group_by = GroupBy::Subject,
+        };
+        guard = (e) -> (e.length > 60 || lower(e.message) ~ "(buy|sell|free)[ _-]*(coins|op|rank)")
+            && prior_band<P.2.4, 1, 100>(e);
+    }
+    => verdict = (e) -> Sanction {
+        .target      = e.subject,
+        .layout      = "auto_chat_abuse",
+        .cite        = { P.2.1 },
+        .measure     = Measure::MUTE,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::Steps({ Duration::Fixed(30m) }),
+        .annotations = { Annotation::Reason("recidivist chat abuse") },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    };
+}
+
+// A rule over three events: guard and verdict take one parameter per declared event, in declaration order.
+// Parse: in "Step<Break> { ... }" the '<' frame succeeds because '>' is followed by '{'; the result is an Instantiate node used as a construction target. A bare '{' followed by a name or a literal opens a list; it opens an anonymous record only before ". IDENT =". Inside a record body the field name position admits the keyword "guard".
+// Elab: "Step<E>" is valid only as a construction target (E006 as a plain expression). Its single field is typed Func([E], Bool, QUERY), which types b, p and s by their own events. Step<Break> is assignable to the list element type Step<Event>. contains() over a list literal infers Text[] from the first item.
+// Eval: V002 requires at least two steps, a step count equal to the declared event count, and position-wise equal events.
+// Lower: Sequence(120000 ms, SUBJECT, steps BREAK, PLACE, SIGN with their guard closures). The rule is indexed under all three event kinds, once each.
+// Dispatch: one partial match per subject. An event that satisfies the expected step advances it; one that satisfies only the first step re-anchors the partial; any other event is ignored; a partial older than the span is discarded. The facts of admitted steps are captured, so on completion guard and verdict receive (brk, plc, sgn).
+// Verdict: the binding block scopes over the whole record construction, so excerpt is visible inside .annotations. substring bounds are checked at run time (a violation is VERDICT_ERROR); min(length(clean), 24) keeps them valid.
+// Verify: the bindings read event data, so the verifier treats clean and excerpt as opaque. That is harmless here: Annotation::Reason materialises to the reason override and has no catalogue entry to validate. Measure and duration are static; one LayoutUse with a 2m window is recorded, held at binding to the limitation period of P.3.1, the layout's rule.
+// Precedent note: the primary rule of the issued sanction is the layout's P.3.1 and P.3.2 is an additional provision. precedent(x, P.3.2) counts sanctions whose primary rule is P.3.2, so sanctions issued by this rule do not feed its own guard.
+rule<Break, Place, Sign> grief_marker {
+    condition {
+        trigger = Trigger::Sequence {
+            .within   = 2m,
+            .group_by = GroupBy::Subject,
+            .steps    = {
+                Step<Break> { .guard = (b) -> contains({ "CHEST", "BARREL", "SHULKER_BOX" }, b.block) },
+                Step<Place> { .guard = (p) -> contains({ "TNT", "LAVA", "FIRE" }, p.block) },
+                Step<Sign>  { .guard = (s) -> length(trim(s.text)) > 0 },
+            },
+        };
+        guard = (brk, plc, sgn) ->
+            is_online(sgn.subject) && (plc.block == "TNT" || precedent(sgn.subject, P.3.2) >= 1);
+    }
+    => verdict = (brk, plc, sgn) -> Sanction {
+        .target      = sgn.subject,
+        .layout      = "auto_world_tamper",
+        .cite        = { P.3.2 },
+        .measure     = Measure::QUARANTINE,
+        .duration    = Duration::Permanent,
+        .escalation  = Escalation::Steps({ Duration::Fixed(1h) }),
+        .annotations = {
+            Annotation::Reason(concat("grief sequence ", concat(brk.block, concat("->", concat(plc.block, concat(" [", concat(excerpt, "]"))))))),
+        },
+        .attribution = Attribution::System,
+        .dry_run     = DryRun::InheritSafety,
+    } where {
+        clean   = replace(trim(sgn.text), "\n", " "),
+        excerpt = substring(clean, 0, min(length(clean), 24)),
+    };
+}
+
+// Trigger: "Trigger::Atomic" is a nullary constructor path and a value by itself; it lowers to the stateless singleton. Every Book event that passes the guard proceeds to the verdict.
+// pattern = INT [ ".." INT ] | "_" | IDENT { "::" IDENT }
+// Match over Int: an unguarded '_' arm is mandatory (E011). "where" after a pattern is its third role, the arm guard; a guarded arm never counts toward coverage and never makes a later arm unreachable, which is why the second "15..50" arm is accepted. Inverted range bounds are E013. The arm guard is elaborated under the allowance of its position, PURE in a verdict; '~' and lower() are pure.
+// Arms are tried in source order at dispatch: the pattern first, then the guard.
+// Verify: four instantiation sites with four distinct argument vectors; each selected body is walked once.
+rule<Book> book_payload {
+    condition {
+        trigger = Trigger::Atomic;
+        guard   = (e) -> e.pages >= MIN_BOOK_PAGES || lower(e.title) ~ "(crash|lag|dupe)";
+    }
+    => verdict = (e) -> match (e.pages) {
+        0..14 => direct_sanction<Measure::WARN, 5m>(e),
+        15..50 where lower(e.title) ~ "(crash|lag|dupe)" => direct_sanction<Measure::SUSPENSION, 14d>(e),
+        15..50 => direct_sanction<Measure::MUTE, 1h>(e),
+        _ => direct_sanction<Measure::SUSPENSION, 7d>(e),
+    };
+}
+
+// Verdict: a binding block over a select. "e.score * 100.0" is Real * Real; the integer literal 100 would be E019, since no implicit conversion exists. round(Real) -> Int is the explicit conversion and text(Int) renders it.
+// Verify: pct depends on the event and is opaque. The inline literal has no layout: CUSTODY with Duration::Permanent satisfies R006; Annotation::Shadow and Annotation::Notify are validated against the catalogue (R007), checked against the relationship matrix (R008) and require their grants (R009).
+// Dispatch: on an Evasion event the verdict is held to the standard of proof of the measure it asks for, before the throttle. With the default standards (CUSTODY 0.95, SUSPENSION 0.8, MUTE 0.6) every branch threshold equals its standard. A standard raised in configuration turns the branch into a BELOW_STANDARD rejection at dispatch; no load-time check compares the two.
+// Issuance: under the default cosign policy a CUSTODY sanction is recorded awaiting a second signature and imposes nothing until it is given.
+rule<Evasion> evasion_tier {
+    condition {
+        trigger = Trigger::Atomic;
+        guard   = (e) -> e.score >= LOW_EVASION;
+    }
+    => verdict = (e) -> select {
+        e.score >= HIGH_EVASION => Sanction {
+            .target      = e.subject,
+            .layout      = "",
+            .cite        = { P.5.1 },
+            .measure     = Measure::CUSTODY,
+            .duration    = Duration::Permanent,
+            .escalation  = Escalation::None,
+            .annotations = {
+                Annotation::Shadow,
+                Annotation::Notify("staff"),
+                Annotation::Reason(concat("covert evasion custody (", concat(text(pct), "%)"))),
+            },
+            .attribution = Attribution::System,
+            .dry_run     = DryRun::InheritSafety,
+        },
+        e.score >= MID_EVASION => direct_sanction<Measure::SUSPENSION, 14d>(e),
+        otherwise              => direct_sanction<Measure::MUTE, 6h>(e),
+    } where {
+        pct = round(e.score * 100.0),
+    };
+}
+
+// automaton-decl = "automaton" IDENT [ ":" IDENT ] "{" { auto-item } "}"        auto-item = "priority" [ "-" ] INT ";" | "use" IDENT ";" | "override" "<" IDENT ">" "use" IDENT ";"
+// Parse: "priority" is a contextual word; it may appear once, in any item position (P021 otherwise).
+// Elab: every "use" must name a declared rule (E022).
+// Eval: the member list starts empty and "use" appends; a rule already present is V017. A rule that belongs to no automaton is compiled, verified and never armed (W003).
+// Lower: baseline_watch -> [ base_chat_abuse, book_payload, evasion_tier ], priority 5.
+automaton baseline_watch {
+    priority 5;
+    use base_chat_abuse;
+    use book_payload;
+    use evasion_tier;
+}
+
+// Elab: the parent must be a declared automaton (E001). The override event must exist, and the first declared event of the replacement rule must equal it (E022).
+// Eval: the list starts as a copy of the parent's. "override<Chat>" removes every inherited rule whose first event is Chat (W001 when it removes none) and appends the replacement; then "use" appends. The parent's priority is not inherited.
+// Lower: strict_watch -> [ book_payload, evasion_tier, repeat_chat_abuse, priv_probe, grief_marker ], priority 20. Each membership is lowered to its own RulePlan; the copies share the rule's closures and the unit's interpreter.
+// Derivation copies membership; it does not retire the parent. Both automata are armed rule sets with their own arming decision, throttle, breaker and tracking keys. The engine orders the candidates of each event kind by descending priority:
+//   CHAT      strict_watch.repeat_chat_abuse (exclusive), baseline_watch.base_chat_abuse
+//   BOOK      strict_watch.book_payload, baseline_watch.book_payload
+//   EVASION   strict_watch.evasion_tier, baseline_watch.evasion_tier
+//   COMMAND   strict_watch.priv_probe (exclusive)
+//   BREAK, PLACE, SIGN   strict_watch.grief_marker
+// book_payload and evasion_tier are members of both automata and are not exclusive, so one Book or Evasion event is gated and fired once per automaton.
+automaton strict_watch : baseline_watch {
+    priority 20;
+    override<Chat> use repeat_chat_abuse;
+    use priv_probe;
+    use grief_marker;
+}

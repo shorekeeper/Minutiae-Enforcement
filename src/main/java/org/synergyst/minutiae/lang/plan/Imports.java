@@ -15,26 +15,13 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Resolves import declarations by splicing imported declarations into the
- * importing unit before elaboration.
+ * Resolves import declarations by splicing imported declarations into the importing unit before elaboration.
  *
- * <p>An import is replaced, at its position, by the declarations of the
- * imported source, themselves resolved recursively. The declaration-before-use
- * discipline is therefore preserved: an imported name is visible from the
- * import onward. Each path is spliced at most once per unit, so a source
- * reached along two import chains contributes one copy; an import chain that
- * revisits an active path is a cycle and is rejected.
+ * <p>An import is replaced, at its position, by the declarations of the imported source, themselves resolved recursively. The declaration-before-use discipline is therefore preserved: an imported name is visible from the import onward. Each path is spliced at most once per unit, so a source reached along two import chains contributes one copy; an import chain that revisits an active path is a cycle and is rejected.
  *
- * <p>Automaton declarations of an imported source are not spliced. An
- * automaton arms rules for live effect and belongs to the unit that owns it;
- * a library imported by several units would otherwise arm its rules once per
- * importer. Every other declaration kind is spliced, including expansions, so
- * a library may stamp layouts. Duplicate layout keys across units are resolved
- * by the loading service.
+ * <p>Automaton declarations of an imported source are not spliced. An automaton arms rules for live effect and belongs to the unit that owns it; a library imported by several units would otherwise arm its rules once per importer. Every other declaration kind is spliced, including expansions, so a library may stamp layouts. Duplicate layout keys across units are resolved by the loading service.
  *
- * <p>Paths are relative to the definitions directory and may not escape it.
- * Diagnostics of an imported source are re-reported into the unit's sink with
- * the path prefixed, since positions alone do not identify the file.
+ * <p>Paths are relative to the definitions directory and may not escape it. Diagnostics of an imported source are re-reported into the unit's sink with the path prefixed, since positions alone do not identify the file.
  */
 public final class Imports {
 
@@ -113,8 +100,9 @@ public final class Imports {
             final Diagnostics sub = new Diagnostics();
             final List<Decl> imported = Parser.parse(Lexer.lex(source, sub), sub);
             for (final Diagnostic sd : sub.all()) {
+                // The snippet is cut from the imported source here: the importing unit holds only its own text and could not attribute the position.
                 diags.report(new Diagnostic(sd.severity(), sd.code(), sd.line(), sd.column(),
-                        path + ": " + sd.message()));
+                        path + ": " + sd.message(), Diagnostic.snippetOf(source, sd.line(), sd.column())));
             }
             active.push(path);
             splice(imported, loader, diags, seen, active, out, false);

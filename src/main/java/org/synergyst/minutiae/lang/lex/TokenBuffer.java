@@ -5,21 +5,11 @@ import java.util.ArrayList;
 /**
  * Structure-of-arrays token storage.
  *
- * <p>Each token occupies one slot across seven parallel arrays: class ordinal,
- * start offset, end offset, line, column, a 64-bit numeric payload, and an
- * auxiliary index into a string pool. This layout keeps the parser's scan
- * cache-resident and avoids one object allocation per token.
+ * <p>Each token occupies one slot across seven parallel arrays: class ordinal, start offset, end offset, line, column, a 64-bit numeric payload, and an auxiliary index into a string pool. This layout keeps the parser's scan cache-resident and avoids one object allocation per token.
  *
- * <p>Payload discipline by class: {@link TokenKind#INT} carries its decoded
- * value in the numeric payload; {@link TokenKind#REAL} carries the raw IEEE-754
- * bits of its decoded value; {@link TokenKind#TEXT} carries a pool index of the
- * escape-decoded string. All other classes carry no payload; their surface form
- * is recovered lazily from the retained source via {@link #lexeme(int)}.
+ * <p>Payload discipline by class: {@link TokenKind#INT} carries its decoded value in the numeric payload; {@link TokenKind#REAL} carries the raw IEEE-754 bits of its decoded value; {@link TokenKind#TEXT} carries a pool index of the escape-decoded string. All other classes carry no payload; their surface form is recovered lazily from the retained source via {@link #lexeme(int)}.
  *
- * <p>The buffer is written by exactly one thread during lexing and is
- * immutable thereafter; subsequent concurrent reads require no
- * synchronisation because publication occurs through the final reference
- * returned by the lexer entry point.
+ * <p>The buffer is written by exactly one thread during lexing and is immutable thereafter; subsequent concurrent reads require no synchronisation because publication occurs through the final reference returned by the lexer entry point.
  */
 public final class TokenBuffer {
 
@@ -119,8 +109,7 @@ public final class TokenBuffer {
     }
 
     /**
-     * Materialises the verbatim source slice of the token at an index. The
-     * slice is computed on demand; no lexeme is retained by the buffer itself.
+     * Materialises the verbatim source slice of the token at an index. The slice is computed on demand; no lexeme is retained by the buffer itself.
      */
     public String lexeme(final int i) {
         return source.substring(start[i], end[i]);

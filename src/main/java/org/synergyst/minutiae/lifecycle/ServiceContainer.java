@@ -11,13 +11,9 @@ import java.util.Objects;
 /**
  * Minimal ordered service registry with deterministic lifecycle management.
  *
- * <p>This container performs no reflection and no classpath scanning. Services
- * are registered explicitly by type token and retrieved by the same token.
- * Registration order defines boot order; teardown order is its exact reverse.
+ * <p>This container performs no reflection and no classpath scanning. Services are registered explicitly by type token and retrieved by the same token. Registration order defines boot order; teardown order is its exact reverse.
  *
- * <p>The container is single-threaded by design: all mutating operations are
- * expected to run on the server main thread during enable and disable. No
- * synchronisation is applied to the internal collections.
+ * <p>The container is single-threaded by design: all mutating operations are expected to run on the server main thread during enable and disable. No synchronisation is applied to the internal collections.
  */
 public final class ServiceContainer {
 
@@ -30,8 +26,7 @@ public final class ServiceContainer {
     }
 
     /**
-     * Registers a plain service instance under the given type token without
-     * lifecycle participation.
+     * Registers a plain service instance under the given type token without lifecycle participation.
      *
      * @param type     type token; must not be null
      * @param instance service instance; must not be null
@@ -48,8 +43,7 @@ public final class ServiceContainer {
     }
 
     /**
-     * Registers a lifecycle-managed component and immediately boots it. On boot
-     * failure the component is not retained and the exception is propagated.
+     * Registers a lifecycle-managed component and immediately boots it. On boot failure the component is not retained and the exception is propagated.
      *
      * @param type      type token under which the component is retrievable
      * @param component the component to register and boot
@@ -83,9 +77,7 @@ public final class ServiceContainer {
     }
 
     /**
-     * Shuts down every booted component in reverse boot order. Individual
-     * failures are logged and do not interrupt the teardown of remaining
-     * components. The registry is cleared on completion.
+     * Shuts down every booted component in reverse boot order. Individual failures are logged and do not interrupt the teardown of remaining components. The registry is cleared on completion.
      */
     public void shutdownAll() {
         for (int i = booted.size() - 1; i >= 0; i--) {

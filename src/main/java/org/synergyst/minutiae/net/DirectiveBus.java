@@ -20,32 +20,15 @@ import java.util.UUID;
 /**
  * Storage-backed directive bus: publication and polling consumption.
  *
- * <p>Publication inserts a broadcast row addressed to every instance except
- * the origin. Consumption runs on a fixed asynchronous schedule: the poller
- * reads the batch above the persistent cursor, marshals application of each
- * directive to the main thread, then persists the advanced cursor. The
- * cursor is persisted after scheduling application rather than after
- * completion; the resulting at-most-one-batch replay window on crash is
- * covered by handler idempotency.
+ * <p>Publication inserts a broadcast row addressed to every instance except the origin. Consumption runs on a fixed asynchronous schedule: the poller reads the batch above the persistent cursor, marshals application of each directive to the main thread, then persists the advanced cursor. The cursor is persisted after scheduling application rather than after completion; the resulting at-most-one-batch replay window on crash is covered by handler idempotency.
  *
  * <p>Application handlers:
  * <ul>
- *   <li>{@code KICK} - kicks the subject when online here, rendering the
- *       screen in the subject's locale. An offline subject is a no-op: the
- *       access gate already blocks reconnection network-wide through the
- *       shared backend.</li>
- *   <li>{@code SYNC_BEHAVIOUR} - when the subject is online here, discards
- *       the in-memory behavioural record, refolds it from the active rows of
- *       the shared backend, and reconciles concealment. The handler mirrors
- *       the join-time reconciliation path, so a directive and a rejoin
- *       converge on identical state.</li>
+ *   <li>{@code KICK} - kicks the subject when online here, rendering the screen in the subject's locale. An offline subject is a no-op: the access gate already blocks reconnection network-wide through the shared backend.</li>
+ *   <li>{@code SYNC_BEHAVIOUR} - when the subject is online here, discards the in-memory behavioural record, refolds it from the active rows of the shared backend, and reconciles concealment. The handler mirrors the join-time reconciliation path, so a directive and a rejoin converge on identical state.</li>
  * </ul>
  *
- * <p>Expired directives are purged by an amortised sweep from within the
- * poll loop. A first boot with no persisted cursor initialises at the
- * current maximum identifier: history predating the instance is not
- * replayed, because join-time reconciliation derives it from the
- * authoritative tables anyway.
+ * <p>Expired directives are purged by an amortised sweep from within the poll loop. A first boot with no persisted cursor initialises at the current maximum identifier: history predating the instance is not replayed, because join-time reconciliation derives it from the authoritative tables anyway.
  */
 public final class DirectiveBus implements LifecycleComponent, NetworkBus {
 

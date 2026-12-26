@@ -5,23 +5,11 @@ import java.net.InetAddress;
 /**
  * Mutable, incrementally-populated record of a player's current connection.
  *
- * <p>A session is created at pre-login with the remote address and name, then
- * enriched over the connection lifecycle with data that becomes available only
- * after the client has negotiated and reported its settings: the client locale,
- * brand, protocol version, render distance, enabled skin parts, and main hand.
+ * <p>A session is created at pre-login with the remote address and name, then enriched over the connection lifecycle with data that becomes available only after the client has negotiated and reported its settings: the client locale, brand, protocol version, render distance, enabled skin parts, and main hand.
  *
- * <p>Every field is written from one of three threads and read from a fourth:
- * the asynchronous pre-login thread (address, name), the main-thread join and
- * client-options handlers (locale, brand, protocol, render distance, skin parts,
- * main hand), and the asynchronous storage scheduler during signal capture.
- * Fields are declared {@code volatile} so that each reference or value is
- * published atomically; no compound invariant spans two fields, so a per-field
- * happens-before edge is sufficient and no coarser synchronisation is required.
+ * <p>Every field is written from one of three threads and read from a fourth: the asynchronous pre-login thread (address, name), the main-thread join and client-options handlers (locale, brand, protocol, render distance, skin parts, main hand), and the asynchronous storage scheduler during signal capture. Fields are declared {@code volatile} so that each reference or value is published atomically; no compound invariant spans two fields, so a per-field happens-before edge is sufficient and no coarser synchronisation is required.
  *
- * <p>Integer-valued client settings use a sentinel of {@code -1} to denote
- * "not yet known"; object-valued settings use {@code null}. A capturing consumer
- * omits any signal whose source value is at its sentinel, so a setting the client
- * never reported simply contributes no evidence.
+ * <p>Integer-valued client settings use a sentinel of {@code -1} to denote "not yet known"; object-valued settings use {@code null}. A capturing consumer omits any signal whose source value is at its sentinel, so a setting the client never reported simply contributes no evidence.
  */
 public final class Session {
 

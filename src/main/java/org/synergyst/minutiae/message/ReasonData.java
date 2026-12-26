@@ -6,11 +6,7 @@ import net.kyori.adventure.text.event.HoverEvent;
 /**
  * Data backing the rich {@code reason} placeholder.
  *
- * <p>The inline representation is the reason text abbreviated to the configured
- * length; hovering it reveals a card composed from the {@code reason.display}
- * and {@code reason.card} templates, so the full reason and its context remain
- * accessible without cluttering the chat line. All fields are plain text and are
- * never interpreted as formatting.
+ * <p>The inline representation is the reason text abbreviated to the configured length; hovering it reveals a card composed from the {@code reason.display} and {@code reason.card} templates, so the full reason and its context remain accessible without cluttering the chat line. All fields are plain text and are never interpreted as formatting.
  *
  * @param reason   full reason text, or null
  * @param measure  measure name

@@ -16,31 +16,13 @@ import static org.synergyst.minutiae.lang.lex.TokenKind.*;
 /**
  * Recursive-descent parser of the definition language.
  *
- * <p>The parser consumes a terminated token buffer and yields the declaration
- * list of one compilation unit. Well-formed declarations are retained
- * regardless of sibling failures: on a syntax violation the enclosing
- * declaration is abandoned, a positioned diagnostic is reported, and the
- * cursor is resynchronised to the next declaration keyword.
+ * <p>The parser consumes a terminated token buffer and yields the declaration list of one compilation unit. Well-formed declarations are retained regardless of sibling failures: on a syntax violation the enclosing declaration is abandoned, a positioned diagnostic is reported, and the cursor is resynchronised to the next declaration keyword.
  *
- * <p>Two constructions require lookahead beyond one token and are resolved by
- * bounded speculation: instantiation argument lists after a name or path, and
- * lambda parameter lists after an opening parenthesis. A speculation frame
- * saves the cursor, suppresses diagnostics, and restores the cursor on
- * failure; the non-speculative reparse of the same span produces any genuine
- * diagnostics. Control flow inside the parser uses a preallocated stackless
- * sentinel; no throwable escapes {@link #parse}.
+ * <p>Two constructions require lookahead beyond one token and are resolved by bounded speculation: instantiation argument lists after a name or path, and lambda parameter lists after an opening parenthesis. A speculation frame saves the cursor, suppresses diagnostics, and restores the cursor on failure; the non-speculative reparse of the same span produces any genuine diagnostics. Control flow inside the parser uses a preallocated stackless sentinel; no throwable escapes {@link #parse}.
  *
- * <p>The keyword {@code where} serves three positions, each syntactically
- * unambiguous: after a template parameter list it opens the constraint block;
- * after a match pattern it introduces an arm guard; after a complete expression
- * and immediately before {@code {} it opens a binding block, which binds
- * looser than every operator so that {@code a && b where { ... }} scopes the
- * bindings over the whole conjunction.
+ * <p>The keyword {@code where} serves three positions, each syntactically unambiguous: after a template parameter list it opens the constraint block; after a match pattern it introduces an arm guard; after a complete expression and immediately before {@code {} it opens a binding block, which binds looser than every operator so that {@code a && b where { ... }} scopes the bindings over the whole conjunction.
  *
- * <p>Where a type-argument or specialisation-argument list is immediately
- * followed by an equals sign, the lexer's maximal munch yields a fused
- * {@code >=} token. The parser splits that token, treating it as a closing
- * angle followed by a pending assignment.
+ * <p>Where a type-argument or specialisation-argument list is immediately followed by an equals sign, the lexer's maximal munch yields a fused {@code >=} token. The parser splits that token, treating it as a closing angle followed by a pending assignment.
  *
  * <p>The instance holds mutable cursor state and is single-use.
  */
@@ -94,6 +76,8 @@ public final class Parser {
     }
 
     private Decl declaration() {
+        // A pending half of a split '>=' belongs to the declaration that split it; one left behind by an abandoned declaration must not stand in for the '=' of the next.
+        pendingAssignFromGe = false;
         return switch (kind()) {
             case KW_IMPORT -> importDecl();
             case KW_CONST -> constDecl();
@@ -261,9 +245,7 @@ public final class Parser {
                 advance();
                 continue;
             }
-            // Specialisation arguments share the instantiation-argument grammar:
-            // additive only, so the closing '>' survives. A '..' between two
-            // arguments forms an inclusive range.
+            // Specialisation arguments share the instantiation-argument grammar: additive only, so the closing '>' survives. A '..' between two arguments forms an inclusive range.
             final Expr lo = addExpr();
             if (eat(DOTDOT)) {
                 final Expr hi = addExpr();
@@ -301,6 +283,8 @@ public final class Parser {
         }
         expectCloseAngle();
         final String name = ident("rule name");
+        // 'exclusive' is contextual: it is reserved only between a rule name and its body, so the word stays an ordinary identifier everywhere else.
+        final boolean exclusive = eatWord("exclusive");
         expect(LBRACE, "expected '{' after rule name");
 
         expect(KW_CONDITION, "expected 'condition'");
@@ -321,7 +305,7 @@ public final class Parser {
         final Expr verdict = expr();
         expect(SEMI, "expected ';' after verdict expression");
         expect(RBRACE, "expected '}' to close rule '" + name + "'");
-        return new Decl.Rule(events, name, trigger, guard, verdict, pos);
+        return new Decl.Rule(events, name, trigger, guard, verdict, exclusive, pos);
     }
 
     private Decl automatonDecl() {
@@ -334,9 +318,31 @@ public final class Parser {
         }
         expect(LBRACE, "expected '{' after automaton header");
         final List<Decl.Automaton.Item> items = new ArrayList<>(4);
+        int priority = 0;
+        boolean prioritySeen = false;
         while (!at(RBRACE) && !at(EOF)) {
             final Pos ip = pos();
-            if (eat(KW_USE)) {
+            // 'priority' is contextual: every other automaton item opens with a keyword, so an identifier in item position can only be this word.
+            if (atWord("priority")) {
+                advance();
+                final boolean negative = eat(MINUS);
+                if (!at(INT)) {
+                    report("P021", "expected an integer priority but found " + describe());
+                    throw Abort.INSTANCE;
+                }
+                final long magnitude = buf.intValue(cur);
+                advance();
+                if (prioritySeen) {
+                    report("P021", "automaton '" + name + "' declares its priority more than once", ip);
+                    throw Abort.INSTANCE;
+                }
+                if (magnitude > 1_000_000L) {
+                    report("P021", "priority magnitude exceeds 1000000", ip);
+                    throw Abort.INSTANCE;
+                }
+                prioritySeen = true;
+                priority = (int) (negative ? -magnitude : magnitude);
+            } else if (eat(KW_USE)) {
                 items.add(new Decl.Automaton.Use(ident("rule name"), ip));
             } else if (eat(KW_OVERRIDE)) {
                 expect(LT, "expected '<' after 'override'");
@@ -351,7 +357,7 @@ public final class Parser {
             expect(SEMI, "expected ';' after automaton item");
         }
         expect(RBRACE, "expected '}' to close automaton '" + name + "'");
-        return new Decl.Automaton(name, parent, items, pos);
+        return new Decl.Automaton(name, parent, priority, items, pos);
     }
 
     // ------------------------------------------------------------------
@@ -384,9 +390,7 @@ public final class Parser {
     // ------------------------------------------------------------------
 
     /**
-     * Parses a full expression, including any trailing binding blocks. The
-     * binding form binds looser than every operator: the block scopes over the
-     * entire preceding expression.
+     * Parses a full expression, including any trailing binding blocks. The binding form binds looser than every operator: the block scopes over the entire preceding expression.
      */
     private Expr expr() {
         Expr body = orExpr();
@@ -586,10 +590,7 @@ public final class Parser {
     }
 
     /**
-     * Speculatively parses an instantiation argument list at the current
-     * {@code <}. Returns the arguments on success; restores the cursor and
-     * returns null on any failure, in which case the {@code <} is left for
-     * the relational operator.
+     * Speculatively parses an instantiation argument list at the current {@code <}. Returns the arguments on success; restores the cursor and returns null on any failure, in which case the {@code <} is left for the relational operator.
      */
     private List<Expr> tryInstantiationArgs() {
         final int save = cur;
@@ -697,58 +698,51 @@ public final class Parser {
     }
 
     /**
-     * Speculatively parses a lambda at the current {@code (}. Falls back to a
-     * parenthesised expression when the parameter-list form does not match.
+     * Parses a lambda or a parenthesised expression at the current {@code (}. A lambda is recognised by its head alone; its body is parsed afterwards, so a fault in the body abandons the enclosing construct with the diagnostics of the body and is never reparsed as a grouped expression.
      */
     private Expr lambdaOrGroup(final Pos p) {
-        final int save = cur;
-        speculationDepth++;
-        try {
-            advance(); // '('
-            final List<String> params = new ArrayList<>(2);
-            if (at(IDENT)) {
-                params.add(buf.lexeme(cur));
-                advance();
-                while (eat(COMMA)) {
-                    if (!at(IDENT)) {
-                        cur = save;
-                        params.clear();
-                        break;
-                    }
-                    params.add(buf.lexeme(cur));
-                    advance();
-                }
-            }
-            if (cur != save && at(RPAREN)) {
-                advance();
-                if (at(ARROW)) {
-                    advance();
-                    speculationDepth--;
-                    try {
-                        final Expr body = expr();
-                        return new Expr.Lambda(List.copyOf(params), body, p);
-                    } finally {
-                        speculationDepth++;
-                    }
-                }
-            }
-            cur = save;
-        } catch (final Abort a) {
-            cur = save;
-        } finally {
-            speculationDepth--;
+        final List<String> params = lambdaHead();
+        if (params != null) {
+            return new Expr.Lambda(params, expr(), p);
         }
-        // Parenthesised expression.
         expect(LPAREN, "expected '('");
         final Expr inner = expr();
         expect(RPAREN, "expected ')' to close grouped expression");
         return inner;
     }
 
+    /**
+     * Scans a lambda head at the current {@code (}: zero or more identifiers, {@code )}, {@code ->}. The scan reports nothing, so it needs no speculation frame.
+     *
+     * @return the parameter names with the cursor past the arrow, or null with the cursor restored
+     */
+    private List<String> lambdaHead() {
+        final int save = cur;
+        advance(); // '('
+        final List<String> params = new ArrayList<>(2);
+        boolean wellFormed = true;
+        if (at(IDENT)) {
+            params.add(buf.lexeme(cur));
+            advance();
+            while (eat(COMMA)) {
+                if (!at(IDENT)) {
+                    wellFormed = false;
+                    break;
+                }
+                params.add(buf.lexeme(cur));
+                advance();
+            }
+        }
+        if (wellFormed && eat(RPAREN) && eat(ARROW)) {
+            return List.copyOf(params);
+        }
+        cur = save;
+        return null;
+    }
+
     private Expr listOrAnonymousRecord(final Pos p) {
         advance(); // '{'
-        // Anonymous record: the body opens with ".name =", where the name may
-        // be a keyword, matching the record-body field grammar.
+        // Anonymous record: the body opens with ".name =", where the name may be a keyword, matching the record-body field grammar.
         if (at(DOT) && (kindAt(cur + 1) == IDENT || isKeyword(kindAt(cur + 1)))
                 && kindAt(cur + 2) == ASSIGN) {
             return new Expr.RecordLit(null, recordBody(), p);
@@ -969,6 +963,20 @@ public final class Parser {
         return kind() == k;
     }
 
+    /** Reports whether the current token is an identifier spelling a contextual word. */
+    private boolean atWord(final String word) {
+        return at(IDENT) && buf.lexeme(cur).equals(word);
+    }
+
+    /** Consumes a contextual word when it is the current token. */
+    private boolean eatWord(final String word) {
+        if (atWord(word)) {
+            advance();
+            return true;
+        }
+        return false;
+    }
+
     private TokenKind kind() {
         return buf.kind(cur);
     }
@@ -997,10 +1005,7 @@ public final class Parser {
     }
 
     /**
-     * Consumes a name in a position where only a name can appear, admitting
-     * keywords as ordinary identifiers. Record field names, member-access
-     * names, and schema field names are fixed by the preceding token, so a
-     * word that elsewhere serves as a keyword is admitted here as a plain name.
+     * Consumes a name in a position where only a name can appear, admitting keywords as ordinary identifiers. Record field names, member-access names, and schema field names are fixed by the preceding token, so a word that elsewhere serves as a keyword is admitted here as a plain name.
      *
      * @param what diagnostic description of the expected name
      * @return the name lexeme

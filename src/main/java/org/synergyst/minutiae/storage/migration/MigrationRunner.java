@@ -17,18 +17,9 @@ import java.util.Set;
 /**
  * Applies pending schema revisions.
  *
- * <p>The runner reads the applied revision from the version marker, then applies
- * every catalogued revision above it in ascending order. Column addition and
- * index creation are preceded by catalogue introspection through the driver's
- * metadata, so a revision is idempotent irrespective of the backend's support
- * for transactional data definition. On a backend where data definition is
- * transactional, each revision additionally executes within one transaction and
- * a failure rolls it back; on a backend where it is not, a failure leaves the
- * version marker unadvanced and the revision re-executes safely on the next
- * boot.
+ * <p>The runner reads the applied revision from the version marker, then applies every catalogued revision above it in ascending order. Column addition and index creation are preceded by catalogue introspection through the driver's metadata, so a revision is idempotent irrespective of the backend's support for transactional data definition. On a backend where data definition is transactional, each revision additionally executes within one transaction and a failure rolls it back; on a backend where it is not, a failure leaves the version marker unadvanced and the revision re-executes safely on the next boot.
  *
- * <p>The runner is stateless and holds no connection; a connection is supplied
- * per invocation.
+ * <p>The runner is stateless and holds no connection; a connection is supplied per invocation.
  */
 public final class MigrationRunner {
 
@@ -76,9 +67,7 @@ public final class MigrationRunner {
     }
 
     private void ensureMarker(final Connection connection) throws SQLException {
-        // The baseline revision is self-bootstrapping: it creates the marker
-        // table it depends upon. When no marker exists the read below yields
-        // zero, which selects the baseline revision for execution.
+        // The baseline revision is self-bootstrapping: it creates the marker table it depends upon. When no marker exists the read below yields zero, which selects the baseline revision for execution.
         final Migration baseline = MigrationCatalog.migrations()[0];
         try (final Statement st = connection.createStatement()) {
             for (final SchemaOp op : baseline.operations()) {
@@ -193,8 +182,7 @@ public final class MigrationRunner {
                 }
             }
         } catch (final SQLException metadataUnavailable) {
-            // A driver that cannot enumerate indexes forces an unconditional
-            // attempt; the statement itself then reports a genuine conflict.
+            // A driver that cannot enumerate indexes forces an unconditional attempt; the statement itself then reports a genuine conflict.
             return false;
         }
         return present.contains(index.toLowerCase(Locale.ROOT));

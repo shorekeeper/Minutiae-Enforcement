@@ -6,15 +6,9 @@ import java.util.Map;
 /**
  * The closed set of intrinsic functions.
  *
- * <p>An intrinsic is applied by name and typed by a dedicated rule in the
- * elaborator rather than by a single function type, because several intrinsics
- * are polymorphic over a small family of types: {@code length} over text and
- * lists, {@code min} over every ordered type, {@code map} over any element
- * type. An intrinsic is not a first-class value: it cannot be bound, passed, or
- * composed, only applied. Every intrinsic is pure.
+ * <p>An intrinsic is applied by name and typed by a dedicated rule in the elaborator rather than by a single function type, because several intrinsics are polymorphic over a small family of types: {@code length} over text and lists, {@code min} over every ordered type, {@code map} over any element type. An intrinsic is not a first-class value: it cannot be bound, passed, or composed, only applied. Every intrinsic is pure.
  *
- * <p>A user declaration of the same name shadows the intrinsic within its
- * unit; the name is then resolved as the declaration.
+ * <p>A user declaration of the same name shadows the intrinsic within its unit; the name is then resolved as the declaration.
  */
 public enum Intrinsic {
 

@@ -5,12 +5,7 @@ import java.util.List;
 /**
  * A top-level declaration.
  *
- * <p>The declaration set is closed. Every declaration introduces a named,
- * immutable, compile-time value, with three exceptions: {@link Expand}
- * contributes the results of applying a transform to a matrix,
- * {@link Automaton} contributes a named rule set assembled by set algebra over
- * previously declared rules, and {@link Import} splices the declarations of
- * another source into the unit before elaboration.
+ * <p>The declaration set is closed. Every declaration introduces a named, immutable, compile-time value, with three exceptions: {@link Expand} contributes the results of applying a transform to a matrix, {@link Automaton} contributes a named rule set assembled by set algebra over previously declared rules, and {@link Import} splices the declarations of another source into the unit before elaboration.
  */
 public sealed interface Decl permits Decl.Import, Decl.Const, Decl.Schema, Decl.Matrix,
         Decl.Transform, Decl.Expand, Decl.Template, Decl.TemplateSpec,
@@ -23,8 +18,7 @@ public sealed interface Decl permits Decl.Import, Decl.Const, Decl.Schema, Decl.
     String name();
 
     /**
-     * An import of another source, by path relative to the definitions
-     * directory. Resolved before elaboration; never reaches later phases.
+     * An import of another source, by path relative to the definitions directory. Resolved before elaboration; never reaches later phases.
      *
      * @param path the relative source path
      * @param pos  source position
@@ -78,8 +72,7 @@ public sealed interface Decl permits Decl.Import, Decl.Const, Decl.Schema, Decl.
     }
 
     /**
-     * A transform: a total pure compile-time function from one type to
-     * another, denoted by its body expression.
+     * A transform: a total pure compile-time function from one type to another, denoted by its body expression.
      *
      * @param from source type
      * @param to   target type
@@ -91,8 +84,7 @@ public sealed interface Decl permits Decl.Import, Decl.Const, Decl.Schema, Decl.
     }
 
     /**
-     * An expansion: application of a transform over a matrix, contributing
-     * the produced declarations to the compilation unit.
+     * An expansion: application of a transform over a matrix, contributing the produced declarations to the compilation unit.
      *
      * @param application the application expression; verified to be a call
      * @param pos         source position
@@ -106,12 +98,10 @@ public sealed interface Decl permits Decl.Import, Decl.Const, Decl.Schema, Decl.
     }
 
     /**
-     * A primary template producing a guard or verdict value per
-     * instantiation.
+     * A primary template producing a guard or verdict value per instantiation.
      *
      * @param params      typed parameters, at least one
-     * @param constraints constraint expressions over the parameters,
-     *                    possibly empty
+     * @param constraints constraint expressions over the parameters, possibly empty
      * @param kind        produced value kind
      * @param name        template name
      * @param body        body expression
@@ -126,10 +116,7 @@ public sealed interface Decl permits Decl.Import, Decl.Const, Decl.Schema, Decl.
     }
 
     /**
-     * A template specialisation selected by argument matching. A wildcard
-     * argument admits any value in its position; a given argument must equal
-     * the instantiation argument; a range argument admits any value within its
-     * inclusive bounds.
+     * A template specialisation selected by argument matching. A wildcard argument admits any value in its position; a given argument must equal the instantiation argument; a range argument admits any value within its inclusive bounds.
      *
      * @param kind produced value kind, matching the primary
      * @param name specialised template name
@@ -163,30 +150,30 @@ public sealed interface Decl permits Decl.Import, Decl.Const, Decl.Schema, Decl.
     }
 
     /**
-     * A rule: one implication from a condition to a verdict over one or more
-     * event types.
+     * A rule: one implication from a condition to a verdict over one or more event types.
      *
      * @param events  event type names, at least one
      * @param name    rule name
      * @param trigger trigger expression
      * @param guard   guard expression
-     * @param verdict verdict expression
-     * @param pos     source position
+     * @param verdict   verdict expression
+     * @param exclusive whether a firing of this rule suppresses the candidates ordered after it for the same event
+     * @param pos       source position
      */
     record Rule(List<String> events, String name, Expr trigger, Expr guard,
-                Expr verdict, Pos pos) implements Decl {
+                Expr verdict, boolean exclusive, Pos pos) implements Decl {
     }
 
     /**
-     * An automaton: a named rule set, optionally derived from a parent by
-     * union, with per-event replacement expressed by override items.
+     * An automaton: a named rule set, optionally derived from a parent by union, with per-event replacement expressed by override items.
      *
      * @param name   automaton name
      * @param parent parent automaton name, or null for a root
-     * @param items  membership items in source order
-     * @param pos    source position
+     * @param priority dispatch priority, zero when undeclared; a parent's priority is not inherited
+     * @param items    membership items in source order
+     * @param pos      source position
      */
-    record Automaton(String name, String parent, List<Item> items, Pos pos) implements Decl {
+    record Automaton(String name, String parent, int priority, List<Item> items, Pos pos) implements Decl {
 
         /** One membership item. */
         public sealed interface Item permits Use, Override {
@@ -197,8 +184,7 @@ public sealed interface Decl permits Decl.Import, Decl.Const, Decl.Schema, Decl.
         }
 
         /**
-         * Replacement of every inherited rule bound to an event type by a
-         * named rule.
+         * Replacement of every inherited rule bound to an event type by a named rule.
          */
         public record Override(String event, String rule, Pos pos) implements Item {
         }

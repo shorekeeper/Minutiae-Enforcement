@@ -1,10 +1,10 @@
 # ==========================================================================
 # Minutiae Enforcement - rule registry
 # --------------------------------------------------------------------------
-# Keys are rule identifiers in the canonical form: the literal prefix "P."
-# followed by one or more dot-separated numeric segments (e.g. "P.3.2"). Values
-# are the authoritative human-readable descriptions. Layouts reference these
-# keys; a layout naming an absent key is disabled at load time.
+# Keys are rule identifiers in the canonical form: the literal prefix "P." followed by one or more dot-separated numeric segments (e.g. "P.3.2"). Values are the authoritative human-readable descriptions. Layouts reference these keys; a layout naming an absent key is disabled at load time.
+#
+# A rule may instead be a mapping that adds a limitation period: the furthest a sanction under the rule may be backdated, and the longest window an automaton citing the rule may accrue events over.
+#   "P.2.1": { text: "No spam or excessive message flooding in chat", limitation: 30d }
 # ==========================================================================
 
 rules:

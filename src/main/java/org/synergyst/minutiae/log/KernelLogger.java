@@ -7,14 +7,9 @@ import java.util.Locale;
 /**
  * Timestamped diagnostic emitter modelled after a kernel ring buffer.
  *
- * <p>Each record is prefixed with the elapsed time since a fixed baseline,
- * formatted with microsecond resolution, followed by a subsystem tag. Output
- * is delegated to the underlying SLF4J logger; this class performs formatting
- * only and holds no I/O resources.
+ * <p>Each record is prefixed with the elapsed time since a fixed baseline, formatted with microsecond resolution, followed by a subsystem tag. Output is delegated to the underlying SLF4J logger; this class performs formatting only and holds no I/O resources.
  *
- * <p>Instances are immutable after construction and safe for concurrent use.
- * The baseline is captured from {@link System#nanoTime()} and is monotonic;
- * it is not correlated with wall-clock time.
+ * <p>Instances are immutable after construction and safe for concurrent use. The baseline is captured from {@link System#nanoTime()} and is monotonic; it is not correlated with wall-clock time.
  */
 public final class KernelLogger {
 
@@ -29,8 +24,7 @@ public final class KernelLogger {
      *
      * @param delegate      target logger; must not be null
      * @param baselineNanos monotonic origin captured from {@link System#nanoTime()}
-     * @param verbose       when false, {@link #trace(String, String, Object...)}
-     *                      records are suppressed
+     * @param verbose       when false, {@link #trace(String, String, Object...)} records are suppressed
      */
     public KernelLogger(final Logger delegate, final long baselineNanos, final boolean verbose) {
         this.delegate = delegate;
@@ -70,8 +64,7 @@ public final class KernelLogger {
         final String body = (args == null || args.length == 0)
                 ? fmt
                 : String.format(Locale.ROOT, fmt, args);
-        // Locale.ROOT guarantees a '.' decimal separator irrespective of the
-        // host's default locale, keeping diagnostic output byte-stable.
+        // Locale.ROOT guarantees a '.' decimal separator irrespective of the host's default locale, keeping diagnostic output byte-stable.
         return String.format(Locale.ROOT, "[%11.6f] %-9s : %s", elapsed, subsystem, body);
     }
 }

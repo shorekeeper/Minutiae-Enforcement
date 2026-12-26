@@ -3,9 +3,7 @@ package org.synergyst.minutiae.storage;
 /**
  * Read projection of one cross-server directive.
  *
- * <p>{@code target} of null denotes a broadcast addressed to every instance
- * except the origin. Identifiers increase monotonically and define the
- * per-instance consumption order.
+ * <p>{@code target} of null denotes a broadcast addressed to every instance except the origin. Identifiers increase monotonically and define the per-instance consumption order.
  *
  * @param id        directive identifier, monotonically increasing
  * @param origin    publishing server identifier

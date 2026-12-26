@@ -18,6 +18,7 @@ import org.synergyst.minutiae.command.AppealCommand;
 import org.synergyst.minutiae.command.DiagnosticCommand;
 import org.synergyst.minutiae.command.EnforceCommand;
 import org.synergyst.minutiae.command.dsl.Dispatcher;
+import org.synergyst.minutiae.config.LiveSettings;
 import org.synergyst.minutiae.config.RuntimeConfig;
 import org.synergyst.minutiae.engine.LiveGuardEnvironment;
 import org.synergyst.minutiae.engine.SafetyConfig;
@@ -27,6 +28,7 @@ import org.synergyst.minutiae.fingerprint.FingerprintConfig;
 import org.synergyst.minutiae.fingerprint.FingerprintEngine;
 import org.synergyst.minutiae.fingerprint.FingerprintService;
 import org.synergyst.minutiae.fingerprint.SessionRegistry;
+import org.synergyst.minutiae.layout.LayoutCompiler;
 import org.synergyst.minutiae.layout.LayoutRegistry;
 import org.synergyst.minutiae.lifecycle.ReloadManager;
 import org.synergyst.minutiae.lifecycle.Reloadable;
@@ -51,18 +53,9 @@ import org.synergyst.minutiae.command.dsl.Node;
 /**
  * Orchestrates the ordered initialisation of all subsystems.
  *
- * <p>The boot sequence is expressed as one method per {@link BootStage}, invoked
- * in canonical order by {@link #run()}. Each stage is self-contained: it emits a
- * boundary diagnostic, constructs the components it owns by resolving their
- * collaborators from the {@link ServiceContainer}, and publishes its own results
- * back to the container. No component reference is threaded through the sequence
- * as a local variable; the container is the single source of resolved services.
+ * <p>The boot sequence is expressed as one method per {@link BootStage}, invoked in canonical order by {@link #run()}. Each stage is self-contained: it emits a boundary diagnostic, constructs the components it owns by resolving their collaborators from the {@link ServiceContainer}, and publishes its own results back to the container. No component reference is threaded through the sequence as a local variable; the container is the single source of resolved services.
  *
- * <p>Resolution via the container is fail-fast: a stage that requests a service
- * not yet published throws {@link IllegalStateException}, surfacing an
- * out-of-order dependency as an immediate, named error rather than a downstream
- * null dereference. Any stage failure aborts the sequence and propagates to the
- * caller, which unwinds already-booted components via the container.
+ * <p>Resolution via the container is fail-fast: a stage that requests a service not yet published throws {@link IllegalStateException}, surfacing an out-of-order dependency as an immediate, named error rather than a downstream null dereference. Any stage failure aborts the sequence and propagates to the caller, which unwinds already-booted components via the container.
  */
 public final class BootSequence {
 
@@ -188,9 +181,7 @@ public final class BootSequence {
         final SessionRegistry sessions = services.register(SessionRegistry.class,
                 new SessionRegistry());
 
-        // The engine loads persisted beliefs and primes the frequency snapshot in
-        // its boot method; it is booted as a lifecycle component and registered
-        // for reload so its model recompiles on demand.
+        // The engine loads persisted beliefs and primes the frequency snapshot in its boot method; it is booted as a lifecycle component and registered for reload so its model recompiles on demand.
         final FingerprintEngine engine = services.bootComponent(FingerprintEngine.class,
                 new FingerprintEngine(log, services.get(Storage.class),
                         services.get(AsyncScheduler.class), evidenceConfig, corrConfig,
@@ -256,8 +247,7 @@ public final class BootSequence {
         stage(BootStage.NOTIFY);
         final NotifyConfig notifyConfig = NotifyConfig.from(
                 plugin.getConfig().getConfigurationSection("notify"), log);
-        // Published for the command layer, whose spec completer suggests
-        // channel names for the @notify parameter.
+        // Published for the command layer, whose spec completer suggests channel names for the @notify parameter.
         services.register(NotifyConfig.class, notifyConfig);
         services.bootComponent(NotificationService.class, new NotificationService(
                 log, services.get(MessageService.class), services.get(AsyncScheduler.class),
@@ -293,42 +283,45 @@ public final class BootSequence {
     /** Publishes the resolver, executor, and name resolver, and registers the access guard. */
     private void stageEnforce() throws Exception {
         stage(BootStage.ENFORCE);
+        // The policy sections are read through one reloadable holder. Every reader takes a supplier over it, so a reload reaches the resolver, the executor, the lift path, and the appeal paths without rebuilding any of them.
+        final LiveSettings settings = services.get(LiveSettings.class);
         services.register(SanctionResolver.class, new SanctionResolver(
                 services.get(AnnotationRegistry.class), services.get(LayoutRegistry.class),
-                services.get(RuleRegistry.class)));
+                services.get(RuleRegistry.class), measure -> settings.standards().demandsEvidence(measure)));
 
         final PreferenceService preferences = services.register(PreferenceService.class,
                 new PreferenceService(log, services.get(Storage.class)));
         pm().registerEvents(preferences, plugin);
 
-        // The name resolver serves every subsequent display path; it is booted
-        // here so that the lift path and the command trees resolve names through
-        // one cache rather than through the platform's offline-player lookup.
+        // The name resolver serves every subsequent display path; it is booted here so that the lift path and the command trees resolve names through one cache rather than through the platform's offline-player lookup.
         final org.synergyst.minutiae.name.NameService names =
                 services.bootComponent(org.synergyst.minutiae.name.NameService.class,
                         new org.synergyst.minutiae.name.NameService(log, services.get(Storage.class)));
         pm().registerEvents(names, plugin);
 
-        final BroadcastConfig broadcast = BroadcastConfig.from(
-                plugin.getConfig().getConfigurationSection("broadcast"));
+        // Appeal limits are shared by the submission command and the decision path, which must agree on which denial is the last.
+        final java.util.function.Supplier<AppealConfig> appealConfig = settings::appeals;
 
-        final EscalationConfig escalation = EscalationConfig.from(
-                plugin.getConfig().getConfigurationSection("escalation"));
+        final java.util.function.Supplier<BroadcastConfig> broadcast = settings::broadcast;
 
-        // Operator-defined rank catalogue for issuance attribution; consumed
-        // by the executor and the lift path through the {rank} placeholder.
+        final java.util.function.Supplier<EscalationConfig> escalation = settings::escalation;
+
+        // Operator-defined rank catalogue for issuance attribution; consumed by the executor and the lift path through the {rank} placeholder.
         final org.synergyst.minutiae.rank.RankConfig ranks =
                 services.register(org.synergyst.minutiae.rank.RankConfig.class,
                         org.synergyst.minutiae.rank.RankConfig.from(
                                 plugin.getConfig().getConfigurationSection("ranks")));
 
-        // Recent-identifier ring backing synchronous tab completion. Warmed
-        // asynchronously from the newest persisted sanctions, oldest first so
-        // the newest identifier ends up at the ring head; a warm failure
-        // degrades to an empty ring and is not fatal.
+        // Recent-identifier ring backing synchronous tab completion. Warmed asynchronously from the newest persisted sanctions, oldest first so the newest identifier ends up at the ring head; a warm failure degrades to an empty ring and is not fatal.
         final org.synergyst.minutiae.command.RecentIds recents =
                 services.register(org.synergyst.minutiae.command.RecentIds.class,
                         new org.synergyst.minutiae.command.RecentIds());
+
+        // The rank cache keeps the last rank each staff account was seen with, so a rank can be compared when its holder is offline. It observes joins and staff commands.
+        final org.synergyst.minutiae.rank.RankCache rankCache = services.bootComponent(
+                org.synergyst.minutiae.rank.RankCache.class,
+                new org.synergyst.minutiae.rank.RankCache(log, services.get(Storage.class), ranks));
+        pm().registerEvents(rankCache, plugin);
         services.get(Storage.class)
                 .listRecent(org.synergyst.minutiae.command.RecentIds.WARM_LIMIT, 0)
                 .whenComplete((rows, err) -> {
@@ -356,19 +349,42 @@ public final class BootSequence {
                     }
                 });
 
-        services.register(SanctionExecutor.class, new SanctionExecutor(
-                log, services.get(Storage.class), services.get(AnnotationRegistry.class),
-                services.get(FingerprintService.class), services.get(MessageService.class),
+        // The executor orchestrates five collaborators, each owning one concern of an issuance: target resolution, the term, the persisted record, the mechanism, and the report. They serve the issuance path only and are not published to the container.
+        final TargetResolver targets = new TargetResolver(log, services.get(Storage.class), names, plugin);
+        final DurationCalculator calculator = new DurationCalculator(escalation, settings::provisionalMaxMs);
+        final java.util.function.Supplier<CosignConfig> cosign = settings::cosign;
+        final MechanismApplier mechanism = new MechanismApplier(
+                log, services.get(Storage.class), services.get(MessageService.class),
                 services.get(BehaviourManager.class), services.get(BehaviourEffects.class),
-                services.get(NotificationService.class), preferences, broadcast, escalation,
-                services.get(ChatHistoryService.class), services.get(NetworkBus.class),
-                services.get(ServerIdentity.class), ranks, recents, plugin));
+                services.get(NetworkBus.class), plugin);
+        final IssuanceReporter reporter = new IssuanceReporter(
+                services.get(MessageService.class), services.get(AnnotationRegistry.class), preferences, broadcast,
+                services.get(NotificationService.class), ranks, recents, plugin);
+
+        services.register(SanctionExecutor.class, new SanctionExecutor(
+                log, services.get(Storage.class), targets, calculator, mechanism, reporter,
+                new SanctionRecorder(services.get(Storage.class), services.get(FingerprintService.class),
+                        services.get(ChatHistoryService.class), services.get(ServerIdentity.class)),
+                settings::repeatWindowMs, cosign, plugin));
 
         services.register(SanctionLift.class, new SanctionLift(
                 log, services.get(Storage.class), services.get(MessageService.class),
                 services.get(BehaviourManager.class), services.get(BehaviourEffects.class),
                 broadcast, ranks, services.get(NetworkBus.class),
                 services.get(NotificationService.class), names, plugin));
+
+        // The second-signature path brings a signed sanction into force through the lift path's own effect routine, and vacates the ones nobody signed under the system actor's name.
+        services.bootComponent(CosignService.class, new CosignService(
+                log, plugin, services.get(Storage.class), services.get(MessageService.class),
+                services.get(NotificationService.class), services.get(SanctionLift.class),
+                services.get(NetworkBus.class), names, () -> settings.safety().systemActor().name()));
+
+        // One decision path serves the command tree and the web panel, so the pending guard, the notifications, and the lift semantics cannot diverge between the two entry points.
+        services.register(AppealDecision.class, new AppealDecision(
+                log, services.get(Storage.class), services.get(MessageService.class),
+                services.get(NotificationService.class), services.get(SanctionLift.class), appealConfig,
+                task -> plugin.getServer().getScheduler().runTask(plugin, task),
+                name -> plugin.getServer().getPlayerExact(name)));
 
         pm().registerEvents(new AccessListener(
                 log, services.get(Storage.class), services.get(MessageService.class)), plugin);
@@ -378,40 +394,57 @@ public final class BootSequence {
     /** Plans every definition source and publishes plans and stamped layouts. */
     private void stageLang() throws Exception {
         stage(BootStage.LANG);
+        // The reloadable settings are built before planning: verification checks every sanction a verdict can produce against the grants of the system actor, which they hold. Later stages read the same holder, so a reload reaches every reader at once.
+        final LiveSettings settings = services.register(LiveSettings.class,
+                new LiveSettings(log, plugin::getConfig));
+        settings.safety().overlay().replace(services.get(Storage.class).loadArming().join());
+        // The layout compiler is published before planning: a sanction a verdict issues under a layout is verified against the layouts as the registry will hold them, which the unit loader derives through the same compiler from the layout file and the definitions the units stamp.
+        final LayoutCompiler compiler = services.register(LayoutCompiler.class, new LayoutCompiler(
+                services.get(RuleRegistry.class), services.get(AnnotationRegistry.class),
+                plugin.getDataFolder(), config().layoutsFile(), this::saveResource));
         services.bootComponent(AlamService.class, new AlamService(
-                log, plugin.getDataFolder(), services.get(RuleRegistry.class)));
+                log, plugin.getDataFolder(), services.get(RuleRegistry.class),
+                services.get(AnnotationRegistry.class), settings::safety, compiler));
     }
 
     /** Boots the layout registry against the rule and annotation models. */
     private void stageLayouts() throws Exception {
         stage(BootStage.LAYOUTS);
         services.bootComponent(LayoutRegistry.class, new LayoutRegistry(
-                log, services.get(RuleRegistry.class), services.get(AnnotationRegistry.class),
-                plugin.getDataFolder(), config().layoutsFile(), this::saveResource,
+                log, services.get(LayoutCompiler.class),
                 () -> services.get(AlamService.class).stampedLayouts()));
     }
 
     /** Wires the dispatch engine, guard environment, and event listeners. */
     private void stageDispatch() {
         stage(BootStage.DISPATCH);
-        final SafetyConfig safety = SafetyConfig.from(
-                plugin.getConfig().getConfigurationSection("alam"));
+        final LiveSettings settings = services.get(LiveSettings.class);
+        // The boot line below reports the posture as read at this point; the engine reads the holder on every firing.
+        final SafetyConfig safety = settings.safety();
+        final org.synergyst.minutiae.rank.RankCache rankCache =
+                services.get(org.synergyst.minutiae.rank.RankCache.class);
         final LiveGuardEnvironment env = new LiveGuardEnvironment(
-                services.get(Storage.class), services.get(FingerprintService.class), plugin);
+                services.get(Storage.class), services.get(FingerprintService.class), plugin, rankCache);
         final DispatchEngine engine = services.register(DispatchEngine.class, new DispatchEngine(
-                log, services.get(AlamService.class).armedRules(),
+                log, services.get(AlamService.class)::armedRules,
                 services.get(SanctionResolver.class), services.get(SanctionExecutor.class),
                 services.get(MessageService.class), services.get(NotificationService.class),
-                services.get(Storage.class), safety, env,
-                () -> plugin.getServer().getConsoleSender()));
+                services.get(Storage.class), settings::safety,
+                settings::standards, env,
+                () -> plugin.getServer().getConsoleSender(),
+                // The floor is read per test, so a reload of the posture reaches the next firing; the rank comes from the cache, which answers on any thread and for an offline target.
+                target -> {
+                    final String floor = settings.safety().immuneFrom();
+                    return floor != null && rankCache.reaches(target, floor);
+                }));
 
-        // The fingerprint service predates the engine in boot order; it publishes
-        // assessments through a sink installed here.
+        // The fingerprint service predates the engine in boot order; it publishes assessments through a sink installed here.
         services.get(FingerprintService.class).evasionSink(engine::handle);
 
         pm().registerEvents(new ChatEventListener(engine), plugin);
         pm().registerEvents(new BreakEventListener(engine), plugin);
         pm().registerEvents(new LoginEventListener(engine), plugin);
+        pm().registerEvents(new PlayerActivityListener(engine), plugin);
         log.info("dispatch", "engine online: %d rule(s) armed, armed=%b throttle=%d/min"
                         + " cooldown=%dms",
                 engine.ruleCount(), safety.armedGlobally(), safety.throttlePerMin(),
@@ -429,7 +462,7 @@ public final class BootSequence {
         final HiveProviders providers = new HiveProviders(
                 services.get(Storage.class), services.get(RuleRegistry.class),
                 services.get(FingerprintService.class), names,
-                services.get(DispatchEngine.class), plugin,
+                services.get(DispatchEngine.class), services.get(MessageService.class), plugin,
                 System.currentTimeMillis());
 
         final Hive hive = services.bootComponent(Hive.class, new Hive(log, providers));
@@ -437,7 +470,8 @@ public final class BootSequence {
         services.bootComponent(WebServer.class, new WebServer(
                 log, plugin, webConfig, hive, services.get(Storage.class),
                 services.get(RuleRegistry.class), services.get(SanctionLift.class),
-                services.get(SanctionResolver.class), services.get(SanctionExecutor.class)));
+                services.get(SanctionResolver.class), services.get(SanctionExecutor.class),
+                services.get(AppealDecision.class), services.get(MessageService.class)));
     }
 
     /** Assembles the command trees and arms the dispatcher. */
@@ -445,10 +479,15 @@ public final class BootSequence {
         stage(BootStage.COMMANDS);
 
         final ReloadManager reloads = services.register(ReloadManager.class, new ReloadManager(log));
+        // The settings come first: units are replanned against the grants of the system actor, and every later component reads the policy sections through them.
+        reloads.register(services.get(LiveSettings.class));
         reloads.register((Reloadable) services.get(MessageService.class));
         reloads.register((Reloadable) services.get(RuleRegistry.class));
         reloads.register((Reloadable) services.get(AnnotationRegistry.class));
+        // Units are replanned after the registries they are verified against, layouts after the units that stamp them, and the engine last, so a rebound rule never names a layout the registry does not hold yet.
+        reloads.register(services.get(AlamService.class));
         reloads.register((Reloadable) services.get(LayoutRegistry.class));
+        reloads.register(services.get(DispatchEngine.class));
         reloads.register((Reloadable) services.get(FingerprintEngine.class));
 
         // Route command-framework failures through the localisation service.
@@ -482,16 +521,20 @@ public final class BootSequence {
                         services.get(SanctionLift.class), services.get(Storage.class),
                         services.get(LayoutRegistry.class), services.get(AnnotationRegistry.class),
                         services.get(MessageService.class),
-                        services.get(NotificationService.class),
+                        services.get(AppealDecision.class),
                         services.get(org.synergyst.minutiae.name.NameService.class),
-                        specCompleter, recents).tree(),
+                        specCompleter, recents, services.get(org.synergyst.minutiae.rank.RankConfig.class),
+                        services.get(CosignService.class)).tree(),
                 "Minutiae Enforcement sanction issuance");
         dispatcher.register(new AppealCommand(
                         services.get(Storage.class), services.get(MessageService.class),
-                        services.get(NotificationService.class), recents, plugin).tree(),
+                        services.get(NotificationService.class), recents, services.get(LiveSettings.class)::appeals, plugin).tree(),
                 "Minutiae Enforcement appeal submission");
         dispatcher.register(new AlamCommand(
                         services.get(DispatchEngine.class),
+                        services.get(AlamService.class),
+                        services.get(Storage.class),
+                        services.get(AsyncScheduler.class),
                         services.get(MessageService.class)).tree(),
                 "Minutiae Enforcement dispatch inspection and simulation");
         dispatcher.arm();
@@ -526,9 +569,7 @@ public final class BootSequence {
     }
 
     /**
-     * Provisions a bundled resource to the data folder without overwriting an
-     * existing file. Used as the resource-saver callback for components that own
-     * default configuration files.
+     * Provisions a bundled resource to the data folder without overwriting an existing file. Used as the resource-saver callback for components that own default configuration files.
      *
      * @param resourceName the jar-relative resource name
      */

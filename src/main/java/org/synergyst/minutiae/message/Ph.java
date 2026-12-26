@@ -7,10 +7,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 /**
  * Factory methods for MiniMessage placeholder resolvers.
  *
- * <p>String and numeric values are inserted as unparsed text: a value is never
- * itself interpreted as MiniMessage markup, so a player name, reason, or other
- * user-supplied fragment cannot inject formatting or structure into a message.
- * Component values are inserted verbatim as a pre-built component.
+ * <p>String and numeric values are inserted as unparsed text: a value is never itself interpreted as MiniMessage markup, so a player name, reason, or other user-supplied fragment cannot inject formatting or structure into a message. Component values are inserted verbatim as a pre-built component.
  */
 public final class Ph {
 

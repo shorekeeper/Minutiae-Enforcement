@@ -3,18 +3,9 @@ package org.synergyst.minutiae.time;
 /**
  * A parsed sanction duration.
  *
- * <p>A duration is either a finite span expressed in milliseconds or the
- * distinguished permanent value. Permanent durations carry a millisecond value
- * of zero and are identified solely by the {@code permanent} flag; callers must
- * never interpret the millisecond field of a permanent duration as a span.
+ * <p>A duration is either a finite span expressed in milliseconds or the distinguished permanent value. Permanent durations carry a millisecond value of zero and are identified solely by the {@code permanent} flag; callers must never interpret the millisecond field of a permanent duration as a span.
  *
- * <p>Parsing accepts a compound, unit-suffixed grammar: a non-empty sequence of
- * {@code <integer><unit>} segments whose contributions are summed. Recognised
- * units are {@code s} (seconds), {@code m} (minutes), {@code h} (hours),
- * {@code d} (days), and {@code w} (weeks). The literals {@code permanent},
- * {@code perm}, {@code perma}, and {@code forever} denote the permanent value.
- * Parsing is case-insensitive, allocation-light, and rejects malformed input
- * with an {@link IllegalArgumentException} carrying a specific diagnostic.
+ * <p>Parsing accepts a compound, unit-suffixed grammar: a non-empty sequence of {@code <integer><unit>} segments whose contributions are summed. Recognised units are {@code s} (seconds), {@code m} (minutes), {@code h} (hours), {@code d} (days), and {@code w} (weeks). The literals {@code permanent}, {@code perm}, {@code perma}, and {@code forever} denote the permanent value. Parsing is case-insensitive, allocation-light, and rejects malformed input with an {@link IllegalArgumentException} carrying a specific diagnostic.
  *
  * @param millis    finite span in milliseconds; zero when {@code permanent}
  * @param permanent whether this duration denotes a permanent sanction
@@ -38,9 +29,7 @@ public record DurationSpec(long millis, boolean permanent) {
      *
      * @param input the expression; must be non-null and non-blank
      * @return the parsed duration
-     * @throws IllegalArgumentException if the expression is empty, contains an
-     *                                  unknown unit, has a value without a unit,
-     *                                  or a unit without a value
+     * @throws IllegalArgumentException if the expression is empty, contains an unknown unit, has a value without a unit, or a unit without a value
      */
     public static DurationSpec parse(final String input) {
         if (input == null) {
@@ -94,9 +83,7 @@ public record DurationSpec(long millis, boolean permanent) {
     /**
      * Renders this duration in the canonical compact form.
      *
-     * @return {@code "permanent"} for permanent durations, otherwise the largest
-     *         non-zero unit decomposition (e.g. {@code "1d12h"}); a zero finite
-     *         span renders as {@code "0s"}
+     * @return {@code "permanent"} for permanent durations, otherwise the largest non-zero unit decomposition (e.g. {@code "1d12h"}); a zero finite span renders as {@code "0s"}
      */
     public String format() {
         if (permanent) {
@@ -118,8 +105,7 @@ public record DurationSpec(long millis, boolean permanent) {
     /**
      * Scales this duration by an integer factor.
      *
-     * <p>A permanent duration scales to itself. A finite duration scales by
-     * exact multiplication, overflow raising {@link ArithmeticException}.
+     * <p>A permanent duration scales to itself. A finite duration scales by exact multiplication, overflow raising {@link ArithmeticException}.
      *
      * @param factor the non-negative factor
      * @return the scaled duration
@@ -138,9 +124,7 @@ public record DurationSpec(long millis, boolean permanent) {
     /**
      * Adds another duration to this one.
      *
-     * <p>Adding to or with a permanent duration yields the permanent duration.
-     * Two finite durations add by exact addition, overflow raising
-     * {@link ArithmeticException}.
+     * <p>Adding to or with a permanent duration yields the permanent duration. Two finite durations add by exact addition, overflow raising {@link ArithmeticException}.
      *
      * @param other the duration to add
      * @return the summed duration

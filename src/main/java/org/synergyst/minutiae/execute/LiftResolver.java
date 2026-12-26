@@ -20,36 +20,22 @@ import java.util.function.Predicate;
 /**
  * Resolves the lift command's token remainder into a {@link ResolvedLift}.
  *
- * <p>The remainder shares the tokeniser of the issuance grammar: tokens
- * beginning with {@code @} are annotations, every other token contributes to
- * the reason, joined in source order by single spaces. Negation is
- * meaningless on a lift and is rejected.
+ * <p>The remainder shares the tokeniser of the issuance grammar: tokens beginning with {@code @} are annotations, every other token contributes to the reason, joined in source order by single spaces. Negation is meaningless on a lift and is rejected.
  *
- * <p>The admissible annotation set is a closed subset of the catalogue plus
- * one lift-only directive:
+ * <p>The admissible annotation set is a closed subset of the catalogue plus one lift-only directive:
  * <ul>
  *   <li>{@code @silent} - suppress the public announcement;</li>
  *   <li>{@code @dry-run} - preview without effect;</li>
  *   <li>{@code @note(text)} - attach an internal case note;</li>
  *   <li>{@code @notify(channel...)} - route a lift notification;</li>
- *   <li>{@code @probation(duration)} - open a probation window on the lifted
- *       record; rejected for a vacate, whose record leaves precedent and
- *       cannot carry a visible window;</li>
- *   <li>{@code @cascade} - extend the lift over the joinder chain; a
- *       lift-only directive absent from the catalogue, validated and
- *       permission-gated locally.</li>
+ *   <li>{@code @probation(duration)} - open a probation window on the lifted record; rejected for a vacate, whose record leaves precedent and cannot carry a visible window;</li>
+ *   <li>{@code @cascade} - extend the lift over the joinder chain; a lift-only directive absent from the catalogue, validated and permission-gated locally.</li>
  * </ul>
- * Catalogue-backed annotations reuse their catalogue validators and
- * permission nodes, so the parameter contract and the grant surface stay in
- * one place.
+ * Catalogue-backed annotations reuse their catalogue validators and permission nodes, so the parameter contract and the grant surface stay in one place.
  *
- * <p>Kind selection is permission-gated here as well: a vacate is covered by
- * the base lift permission, while pardon and time-served require their
- * dedicated nodes, since they change what the record continues to mean rather
- * than merely ending its effect.
+ * <p>Kind selection is permission-gated here as well: a vacate is covered by the base lift permission, while pardon and time-served require their dedicated nodes, since they change what the record continues to mean rather than merely ending its effect.
  *
- * <p>The resolver performs no I/O, holds only the immutable annotation
- * registry, and is safe for concurrent use.
+ * <p>The resolver performs no I/O, holds only the immutable annotation registry, and is safe for concurrent use.
  */
 public final class LiftResolver {
 
@@ -80,8 +66,7 @@ public final class LiftResolver {
      *
      * @param kind      the kind selected by the command literal
      * @param remainder the raw token remainder, possibly empty
-     * @param perm      predicate indicating whether the sender holds a
-     *                  permission
+     * @param perm      predicate indicating whether the sender holds a permission
      * @return the resolved lift
      * @throws ResolveException on any semantic violation
      */

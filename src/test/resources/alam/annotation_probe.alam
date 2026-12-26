@@ -1,0 +1,175 @@
+// Unit: one probe per constructor of the Annotation sum. A chat line "probe <word>" issues one sanction carrying the annotation under test.
+//
+// Constructors, the token each materialises to, where it is admissible, and what it relates to:
+//   Notify(channel)     @notify(channel)   layout, descriptor   Sends the summary to one channel. A second Notify in one list replaces the first: tokens are merged by name.
+//   Evidence            @evidence          layout, descriptor   Demands an evidence link from a manual issuer. An automaton is exempt, so the token is inert here; only its grant is checked.
+//   Escalate            @escalate          layout, descriptor   Engages the ladder of the bound layout. Without a layout there is no ladder and the token has no effect.
+//   Silent              @silent            layout, descriptor   Suppresses the public broadcast.
+//   Shadow              @shadow            layout, descriptor   Covert isolation. Implies @silent (annotations.implies). A shadowed SUSPENSION or CUSTODY admits the subject at the door.
+//   Ghost               @ghost             layout, descriptor   Hides the subject and voids world interaction.
+//   Rubberband          @rubberband        layout, descriptor   Reverts a move longer than behaviour.rubberband.leash.
+//   Transcript          @transcript        layout, descriptor   Persists the chat ring of the subject with the sanction.
+//   WarnFirst(count)    @warn-first(n)     layout, descriptor   Downgrades to WARN until the subject holds n warnings under the primary rule. Related to precedent.
+//   Decay(window)       @decay(d)          layout, descriptor   The record leaves precedent after the window. Related to Escalate and WarnFirst, which read precedent.
+//   Tariff(floor)       @tariff(d)         layout, descriptor   Raises a shorter finite term to the floor. Temporal measures only (R006).
+//   Probation(window)   @probation(d)      layout, descriptor   A repeat under the same rule inside the window is aggravated: one extra rung in STEP mode. Related to Escalate.
+//   Reason(text)        reason= override   descriptor only      Not an annotation after materialisation; no grant, no catalogue entry.
+//   Link(ref)           @link(ref)         descriptor only      Stored with the sanction row.
+//   Depart(ground)      @depart(text)      descriptor only      States the ground for Duration::Fixed outside the guideline of the bound layout (R013). Related to the layout's duration and ladder.
+//   Stay(window)        @stay(d)           descriptor only      Records the sanction as deferred for the window.
+// A descriptor-only constructor inside a stamped layout is R005.
+// Catalogue annotations reached through other descriptor fields: @measure and @commute (.measure), @count (.cite), @as (.attribution), @dry-run (.dry_run), @escalate (.escalation = Steps).
+// Catalogue annotations a descriptor cannot express: @now, @backdate, @appeal, @waive, @remand, @amend, @weave, @note, @consecutive, @expunge, @review, @suspended.
+// Relationship matrix of the default configuration: implies shadow -> silent; requires backdate -> evidence; no conflicts. R008 checks a descriptor against it.
+//
+// Grants: the unit is rejected (R009) unless alam.system.permissions holds, beyond the defaults, minutiae.annotation.ghost, rubberband, transcript, link, stay, tariff, decay, probation, warn-first, depart.
+// Probing: "/alam simulate chat <player> probe <word>" previews any probe and persists nothing. Live probes share primary rules, so the second one inside double-jeopardy.window is refused; set the window to 0s for a live session.
+
+const Text PREFIX = "probe ";
+const Text[] WORDS = {
+    "silent", "notify", "shadow", "ghost", "rubberband", "transcript", "evidence", "link", "stay",
+    "tariff", "decay", "probation", "warn-first", "escalate", "depart", "layout", "reason",
+};
+
+// A schema field may hold a sum value (Escalation) and a list of sum values (Annotation[]); the matrix then carries whole ladders and annotation sets as cells.
+schema ProbeLayout {
+    Text key;
+    Rule cite;
+    Duration base;
+    Escalation ladder;
+    Annotation[] carried;
+}
+
+transform<ProbeLayout -> Layout> to_probe_layout = (r) -> Layout {
+    .key         = r.key,
+    .rule        = r.cite,
+    .reason      = concat("annotation probe under ", r.key),
+    .measure     = Measure::MUTE,
+    .duration    = Duration::Fixed(r.base),
+    .escalation  = r.ladder,
+    .annotations = r.carried,
+};
+
+// probe_ladder   P.2.4, MUTE, Fixed(10m), Steps { 10m, 30m, 2h }, { Escalate }. Guideline for Depart: 10m, 30m, 2h.
+// probe_scope    P.1.2, MUTE, Fixed(10m), no ladder, eight layout-scoped annotations. R005 accepts all of them; binding requires the grant of each (R009).
+matrix<ProbeLayout> probe_layouts {
+    row("probe_ladder", P.2.4, 10m, Escalation::Steps({ Duration::Fixed(10m), Duration::Fixed(30m), Duration::Fixed(2h) }), { Annotation::Escalate });
+    row("probe_scope", P.1.2, 10m, Escalation::None, {
+        Annotation::Notify("staff"), Annotation::Evidence, Annotation::Silent, Annotation::Transcript,
+        Annotation::WarnFirst(1), Annotation::Decay(30d), Annotation::Tariff(15m), Annotation::Probation(1h),
+    });
+}
+
+expand to_probe_layout(probe_layouts);
+
+// One sanction without a layout carrying exactly one annotation. No Reason is given, so the resolver falls back to the description of the primary rule.
+// Verify, per instantiation site: R006 for M against Fixed(D); R007 the annotation has a catalogue entry and its parameter satisfies the entry's validator; R008 the implication closure against the matrix; R009 the grant of the annotation plus the measure and count grants of a sanction without a layout.
+template<Rule R, Measure M, Duration D, Annotation A>
+where {
+    D >= 1m;
+    D <= 1d;
+}
+verdict probe = (e) -> Sanction {
+    .target      = e.subject,
+    .layout      = "",
+    .cite        = { R },
+    .measure     = M,
+    .duration    = Duration::Fixed(D),
+    .escalation  = Escalation::None,
+    .annotations = { A },
+    .attribution = Attribution::System,
+    .dry_run     = DryRun::InheritSafety,
+};
+
+// Guard: '&&' short-circuits, so substring() runs only for a line that starts with the prefix and its bounds always hold.
+// Verdict: the binding block scopes over the select. The same substring() is safe there because a verdict is applied only after its guard held; a fault would be VERDICT_ERROR.
+// Parse: each "probe<...>(e)" is an instantiation: the '<' follows a bare name and the closing '>' is followed by '('. Arguments use the additive grammar; a constructor applied to arguments, such as Annotation::Stay(10m), is a postfix form inside it.
+// Verify: every branch is static, so sixteen sanctions are verified at load and three LayoutUse records are checked at binding.
+// exclusive: a probe line is claimed by this rule and not offered to lower-priority Chat rules.
+rule<Chat> annotation_probe exclusive {
+    condition {
+        trigger = Trigger::Atomic;
+        guard   = (e) -> starts_with(e.message, PREFIX)
+            && contains(WORDS, substring(e.message, length(PREFIX), length(e.message)));
+    }
+    => verdict = (e) -> select {
+        // No public broadcast; MUTE is a broadcast measure by default, so the difference is visible.
+        word == "silent"     => probe<P.2.1, Measure::MUTE, 5m, Annotation::Silent>(e),
+        // NOTIFY_SUMMARY on the channel "staff".
+        word == "notify"     => probe<P.2.1, Measure::MUTE, 5m, Annotation::Notify("staff")>(e),
+        // SUSPENSION, not MUTE: a mute cancels chat with a notice, which would reveal the shadow. An online subject is not kicked and is concealed; chat is echoed to the subject alone.
+        word == "shadow"     => probe<P.2.1, Measure::SUSPENSION, 5m, Annotation::Shadow>(e),
+        word == "ghost"      => probe<P.2.1, Measure::MUTE, 5m, Annotation::Ghost>(e),
+        word == "rubberband" => probe<P.2.1, Measure::MUTE, 5m, Annotation::Rubberband>(e),
+        // The capture listener is registered ahead of the dispatch listener, so the snapshot includes the probe line itself.
+        word == "transcript" => probe<P.2.1, Measure::MUTE, 5m, Annotation::Transcript>(e),
+        // Inert for an automaton: no link is demanded and no evidence record is written.
+        word == "evidence"   => probe<P.2.1, Measure::MUTE, 5m, Annotation::Evidence>(e),
+        word == "link"       => probe<P.2.1, Measure::MUTE, 5m, Annotation::Link("https://example.org/case/1")>(e),
+        // Contract: recorded as stayed, nothing imposed; the stay lapses after 10m unless a later sanction of the subject activates it.
+        word == "stay"       => probe<P.2.1, Measure::MUTE, 5m, Annotation::Stay(10m)>(e),
+        // The 5m term is raised to the 20m floor; the decision trace keeps base 5m and final 20m.
+        word == "tariff"     => probe<P.2.1, Measure::MUTE, 5m, Annotation::Tariff(20m)>(e),
+        // Cites the ladder's rule: for two minutes the record counts toward the rung of "probe escalate", afterwards it does not.
+        word == "decay"      => probe<P.2.4, Measure::MUTE, 5m, Annotation::Decay(2m)>(e),
+        // Cites the ladder's rule: "probe escalate" within the hour takes one rung more than precedent alone selects.
+        word == "probation"  => probe<P.2.4, Measure::MUTE, 5m, Annotation::Probation(1h)>(e),
+        // Own rule, so the count is not disturbed by other probes: firings one and two are warnings, the third imposes the mute.
+        word == "warn-first" => probe<P.3.1, Measure::MUTE, 5m, Annotation::WarnFirst(2)>(e),
+        // Under the layout: Duration::Permanent defers the span, the layout's Escalate engages the ladder, the rung follows precedent under P.2.4: 10m, 30m, 2h.
+        word == "escalate"   => Sanction {
+            .target      = e.subject,
+            .layout      = "probe_ladder",
+            .cite        = {},
+            .measure     = Measure::MUTE,
+            .duration    = Duration::Permanent,
+            .escalation  = Escalation::None,
+            .annotations = {},
+            .attribution = Attribution::System,
+            .dry_run     = DryRun::InheritSafety,
+        },
+        // Fixed(45m) is neither the layout's duration nor a rung, so binding requires a non-blank Depart (R013). The explicit term disengages the ladder; the ground is kept in the decision trace.
+        word == "depart"     => Sanction {
+            .target      = e.subject,
+            .layout      = "probe_ladder",
+            .cite        = {},
+            .measure     = Measure::MUTE,
+            .duration    = Duration::Fixed(45m),
+            .escalation  = Escalation::None,
+            .annotations = { Annotation::Depart("probe: a term outside the ladder") },
+            .attribution = Attribution::System,
+            .dry_run     = DryRun::InheritSafety,
+        },
+        // The layout supplies every annotation. WarnFirst(1): the first firing is a warning. From the second: MUTE, 10m raised to 15m by the tariff, no broadcast, staff notified, transcript kept, decay in 30d, probation for 1h.
+        word == "layout"     => Sanction {
+            .target      = e.subject,
+            .layout      = "probe_scope",
+            .cite        = {},
+            .measure     = Measure::MUTE,
+            .duration    = Duration::Permanent,
+            .escalation  = Escalation::None,
+            .annotations = {},
+            .attribution = Attribution::System,
+            .dry_run     = DryRun::InheritSafety,
+        },
+        // "reason": the text depends on the event, so the verifier sees a constructor with an unknown argument and skips its validator; Reason has none.
+        otherwise            => Sanction {
+            .target      = e.subject,
+            .layout      = "",
+            .cite        = { P.1.1 },
+            .measure     = Measure::WARN,
+            .duration    = Duration::Permanent,
+            .escalation  = Escalation::None,
+            .annotations = { Annotation::Reason(concat("probe says: ", e.message)) },
+            .attribution = Attribution::System,
+            .dry_run     = DryRun::InheritSafety,
+        },
+    } where {
+        word = substring(e.message, length(PREFIX), length(e.message)),
+    };
+}
+
+// Not armed by default: every probe is a dry run whose preview goes to the console until "/alam arm annotation_bench".
+automaton annotation_bench {
+    use annotation_probe;
+}

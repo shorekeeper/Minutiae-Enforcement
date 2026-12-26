@@ -5,13 +5,7 @@ import java.util.List;
 /**
  * A single schema operation of a migration.
  *
- * <p>Operations are declarative and dialect-agnostic; the active dialect renders
- * each into a backend-specific statement. Every operation is idempotent when
- * applied through {@link MigrationRunner}: table creation is conditional by
- * statement, column addition and index creation are conditional by catalogue
- * introspection, and seeding ignores an existing row. Idempotency removes the
- * dependence on transactional data-definition language, which not every backend
- * provides.
+ * <p>Operations are declarative and dialect-agnostic; the active dialect renders each into a backend-specific statement. Every operation is idempotent when applied through {@link MigrationRunner}: table creation is conditional by statement, column addition and index creation are conditional by catalogue introspection, and seeding ignores an existing row. Idempotency removes the dependence on transactional data-definition language, which not every backend provides.
  */
 public sealed interface SchemaOp
         permits SchemaOp.CreateTable, SchemaOp.AddColumn, SchemaOp.CreateIndex, SchemaOp.Seed {
@@ -21,8 +15,7 @@ public sealed interface SchemaOp
      *
      * @param name         column name
      * @param type         portable column type
-     * @param length       character bound, meaningful only for
-     *                     {@link ColumnType#KEY_TEXT}
+     * @param length       character bound, meaningful only for {@link ColumnType#KEY_TEXT}
      * @param notNull      whether the column rejects null
      * @param defaultValue default value as a literal SQL expression, or null
      */

@@ -20,26 +20,12 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Runtime interpreter of guard and verdict bodies.
  *
- * <p>The interpreter evaluates closure values produced by compile-time
- * normalisation against runtime arguments (event records) and a
- * {@link GuardEnvironment}. It shares the expression semantics of the
- * compile-time evaluator exactly, differing in precisely two capabilities: the
- * environment built-ins are dispatched to the live environment, and template
- * instantiations reachable from a closure body are performed on demand
- * against the elaborated template store, memoised per canonical argument key.
+ * <p>The interpreter evaluates closure values produced by compile-time normalisation against runtime arguments (event records) and a {@link GuardEnvironment}. It shares the expression semantics of the compile-time evaluator exactly, differing in precisely two capabilities: the environment built-ins are dispatched to the live environment, and template instantiations reachable from a closure body are performed on demand against the elaborated template store, memoised per canonical argument key.
  *
- * <p>Every dynamic failure raises the preallocated stackless {@link Failure}
- * sentinel. Callers on the guard path treat a failure as an unsatisfied guard;
- * callers on the verdict path treat it as a non-firing. No throwable other
- * than {@code Failure} escapes an evaluation entry point for any input that
- * passed compilation.
+ * <p>Every dynamic failure raises the preallocated stackless {@link Failure} sentinel. Callers on the guard path treat a failure as an unsatisfied guard; callers on the verdict path treat it as a non-firing. No throwable other than {@code Failure} escapes an evaluation entry point for any input that passed compilation.
  *
  * <h2>Threading</h2>
- * <p>Evaluation allocates only small frame objects and is reentrant. The
- * instantiation memo is a concurrent map because dispatch may occur on the
- * server main thread and on asynchronous event threads concurrently; all
- * other state is immutable after construction. Recursion depth is bounded;
- * exceeding the bound raises {@code Failure} rather than a stack fault.
+ * <p>Evaluation allocates only small frame objects and is reentrant. The instantiation memo is a concurrent map because dispatch may occur on the server main thread and on asynchronous event threads concurrently; all other state is immutable after construction. Recursion depth is bounded; exceeding the bound raises {@code Failure} rather than a stack fault.
  */
 public final class Interp {
 
@@ -157,6 +143,8 @@ public final class Interp {
                     new Value.RealV(f.env.fingerprintScore(accountOf(args.get(0))));
             case "is_online" ->
                     new Value.BoolV(f.env.isOnline(accountOf(args.get(0))));
+            case "is_staff" ->
+                    new Value.BoolV(f.env.isStaff(accountOf(args.get(0))));
             case "now" -> new Value.IntV(f.env.now());
             default -> throw new Failure("unknown built-in '" + name + "'");
         };
@@ -211,8 +199,7 @@ public final class Interp {
     }
 
     private Value evalName(final Expr.NameRef n, final Env env) {
-        // Built-in functions carry no environment binding; everything else
-        // resolves through the lexical chain captured at closure creation.
+        // Built-in functions carry no environment binding; everything else resolves through the lexical chain captured at closure creation.
         if (tables.refOf.get(n) instanceof Symbol.BuiltinFn fn) {
             return new Value.BuiltinV(fn.name(), fn.type());
         }
@@ -456,9 +443,11 @@ public final class Interp {
             case EQ -> new Value.BoolV(Value.equal(l, r));
             case NE -> new Value.BoolV(!Value.equal(l, r));
             case MATCHES -> {
+                final java.util.regex.Pattern compiled = tables.patternOf.get(b);
                 try {
-                    yield new Value.BoolV(java.util.regex.Pattern
-                            .compile(((Value.TextV) r).value())
+                    // Only a computed operand is compiled per evaluation; a literal pattern was compiled during elaboration and is shared by every dispatch thread.
+                    yield new Value.BoolV((compiled != null ? compiled
+                            : java.util.regex.Pattern.compile(((Value.TextV) r).value()))
                             .matcher(((Value.TextV) l).value()).find());
                 } catch (final java.util.regex.PatternSyntaxException ex) {
                     throw new Failure("invalid text pattern");

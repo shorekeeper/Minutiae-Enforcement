@@ -3,12 +3,10 @@ package org.synergyst.minutiae.config;
 /**
  * Immutable storage subsystem configuration.
  *
- * <p>Fields of a backend other than the selected one carry their defaults and
- * are not consulted.
+ * <p>Fields of a backend other than the selected one carry their defaults and are not consulted.
  *
  * @param driver            backend selector: {@code SQLITE} or {@code MYSQL}
- * @param sqliteFile        database file path, relative to the plugin data
- *                          folder unless absolute
+ * @param sqliteFile        database file path, relative to the plugin data folder unless absolute
  * @param mysqlHost         server host
  * @param mysqlPort         server port
  * @param mysqlDatabase     schema name
@@ -18,8 +16,7 @@ package org.synergyst.minutiae.config;
  * @param maxConnections    upper bound on physical connections held by the pool
  * @param acquireTimeoutMs  connection borrow timeout in milliseconds
  * @param busyTimeoutMs     lock-wait bound applied per connection
- * @param validateOnBorrow  whether a borrowed connection is validated and, on
- *                          failure, reopened
+ * @param validateOnBorrow  whether a borrowed connection is validated and, on failure, reopened
  */
 public record StorageConfig(String driver,
                             String sqliteFile,

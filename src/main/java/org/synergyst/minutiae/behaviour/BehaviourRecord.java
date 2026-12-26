@@ -3,16 +3,9 @@ package org.synergyst.minutiae.behaviour;
 /**
  * Immutable snapshot of the behavioural constraints active on a single player.
  *
- * <p>The record pairs a membership {@code mask} with a parallel {@code expiry}
- * array indexed by {@link Behaviour#ordinal()}. An expiry of {@link Long#MAX_VALUE}
- * denotes a permanent constraint; any other value is an epoch-millisecond
- * deadline. A constraint is active only when both its bit is set and its expiry
- * lies in the future, which is evaluated lazily on read: expired constraints are
- * treated as inactive without rewriting the record, keeping reads on the
- * movement and chat hot paths allocation-free.
+ * <p>The record pairs a membership {@code mask} with a parallel {@code expiry} array indexed by {@link Behaviour#ordinal()}. An expiry of {@link Long#MAX_VALUE} denotes a permanent constraint; any other value is an epoch-millisecond deadline. A constraint is active only when both its bit is set and its expiry lies in the future, which is evaluated lazily on read: expired constraints are treated as inactive without rewriting the record, keeping reads on the movement and chat hot paths allocation-free.
  *
- * <p>Records are replaced atomically in {@link BehaviourManager}; instances are
- * never mutated after construction and are safe for concurrent reads.
+ * <p>Records are replaced atomically in {@link BehaviourManager}; instances are never mutated after construction and are safe for concurrent reads.
  */
 public final class BehaviourRecord {
 
@@ -41,14 +34,10 @@ public final class BehaviourRecord {
     /**
      * Returns a new record with an additional constraint mask applied.
      *
-     * <p>For each bit in {@code addMask}, the corresponding expiry is set to the
-     * later of its current value and {@code effectiveExpiry}, so overlapping
-     * sanctions extend rather than shorten a constraint. The supplied reason
-     * becomes the record's reason.
+     * <p>For each bit in {@code addMask}, the corresponding expiry is set to the later of its current value and {@code effectiveExpiry}, so overlapping sanctions extend rather than shorten a constraint. The supplied reason becomes the record's reason.
      *
      * @param addMask         constraints to add
-     * @param effectiveExpiry expiry to apply to the added constraints, or
-     *                        {@link #PERMANENT}
+     * @param effectiveExpiry expiry to apply to the added constraints, or {@link #PERMANENT}
      * @param reason          reason associated with the applied constraints
      * @return a new merged record
      */

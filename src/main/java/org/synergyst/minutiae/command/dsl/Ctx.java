@@ -13,18 +13,11 @@ import org.jetbrains.annotations.ApiStatus;
 /**
  * Execution context passed to a command handler.
  *
- * <p>Wraps the underlying Brigadier context and exposes a narrow, typed surface:
- * the invoking sender, typed argument accessors keyed by declared argument name,
- * and reply helpers. Handlers never touch Brigadier types directly.
+ * <p>Wraps the underlying Brigadier context and exposes a narrow, typed surface: the invoking sender, typed argument accessors keyed by declared argument name, and reply helpers. Handlers never touch Brigadier types directly.
  *
- * <p>Argument accessors delegate to Brigadier's static extractors and therefore
- * throw {@link IllegalArgumentException} if invoked with a name that was not
- * declared on the path leading to the executed node. Optional-style accessors
- * are provided for arguments that may be absent on a given execution path.
+ * <p>Argument accessors delegate to Brigadier's static extractors and therefore throw {@link IllegalArgumentException} if invoked with a name that was not declared on the path leading to the executed node. Optional-style accessors are provided for arguments that may be absent on a given execution path.
  *
- * <p>The context is valid for the synchronous duration of a handler invocation.
- * The captured {@link #sender()} reference remains usable after the handler
- * returns, which permits deferred replies from asynchronous continuations.
+ * <p>The context is valid for the synchronous duration of a handler invocation. The captured {@link #sender()} reference remains usable after the handler returns, which permits deferred replies from asynchronous continuations.
  */
 @ApiStatus.Experimental
 public final class Ctx {
@@ -91,8 +84,7 @@ public final class Ctx {
     }
 
     /**
-     * Extracts an argument of arbitrary type. Escape hatch for argument types
-     * not covered by the typed accessors above.
+     * Extracts an argument of arbitrary type. Escape hatch for argument types not covered by the typed accessors above.
      *
      * @param name declared argument name
      * @param type expected runtime type of the parsed value

@@ -8,19 +8,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Failed-authentication counter and lockout, keyed by client address.
  *
- * <p>The token comparison itself is constant-time, which denies a timing side
- * channel over the token space but places no bound on the number of guesses. The
- * guard supplies that bound: a client that accumulates {@code maxAttempts}
- * failures within {@code windowMillis} is refused for {@code lockoutMillis},
- * irrespective of the tokens presented.
+ * <p>The token comparison itself is constant-time, which denies a timing side channel over the token space but places no bound on the number of guesses. The guard supplies that bound: a client that accumulates {@code maxAttempts} failures within {@code windowMillis} is refused for {@code lockoutMillis}, irrespective of the tokens presented.
  *
- * <p>Attempts are held in a per-address fixed-capacity ring of failure
- * timestamps sized to the attempt threshold, so the state per address is a small
- * primitive array. A successful authentication clears the address outright.
+ * <p>Attempts are held in a per-address fixed-capacity ring of failure timestamps sized to the attempt threshold, so the state per address is a small primitive array. A successful authentication clears the address outright.
  *
- * <p>Entries are reclaimed by an amortised sweep triggered from the record path
- * on a lock-free counter. The backing map is concurrent and each ring guards its
- * own state; requests arrive from the transport pool concurrently.
+ * <p>Entries are reclaimed by an amortised sweep triggered from the record path on a lock-free counter. The backing map is concurrent and each ring guards its own state; requests arrive from the transport pool concurrently.
  */
 public final class LoginGuard {
 
@@ -52,9 +44,7 @@ public final class LoginGuard {
             if (count < maxAttempts) {
                 return false;
             }
-            // The window is measured against the oldest retained failure: the
-            // ring holds exactly the threshold, so a full ring within the window
-            // is precisely the lockout condition.
+            // The window is measured against the oldest retained failure: the ring holds exactly the threshold, so a full ring within the window is precisely the lockout condition.
             final int oldest = (head - count + stamps.length * 2) % stamps.length;
             if (now - stamps[oldest] <= windowMillis) {
                 lockedUntil = now + lockoutMillis;
@@ -142,8 +132,7 @@ public final class LoginGuard {
     }
 
     /**
-     * Clears the failure history of an address after a successful
-     * authentication.
+     * Clears the failure history of an address after a successful authentication.
      *
      * @param address the client address
      */

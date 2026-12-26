@@ -5,22 +5,11 @@ import org.synergyst.minutiae.lang.diag.DiagnosticSink;
 /**
  * Single-pass lexer of the definition language.
  *
- * <p>The scan proceeds left to right with at most two characters of lookahead
- * and no backtracking. Whitespace and comments are discarded between tokens.
- * Classification follows maximal munch; the refinements for wildcard, rule
- * identifiers, and duration literals are specified in the package
- * documentation.
+ * <p>The scan proceeds left to right with at most two characters of lookahead and no backtracking. Whitespace and comments are discarded between tokens. Classification follows maximal munch; the refinements for wildcard, rule identifiers, and duration literals are specified in the package documentation.
  *
- * <p>Lexical violations do not abort the scan: the offending span is reported
- * through the diagnostic sink, an {@link TokenKind#ERROR} token is emitted so
- * downstream positions remain addressable, and scanning resumes at the next
- * character. The token stream therefore always terminates with
- * {@link TokenKind#EOF} regardless of input.
+ * <p>Lexical violations do not abort the scan: the offending span is reported through the diagnostic sink, an {@link TokenKind#ERROR} token is emitted so downstream positions remain addressable, and scanning resumes at the next character. The token stream therefore always terminates with {@link TokenKind#EOF} regardless of input.
  *
- * <p>Keyword recognition compares source characters in place and allocates
- * nothing. Integer values are accumulated during the scan with overflow
- * detection; real values are decoded once at scan time and stored as raw
- * bits. The instance holds mutable cursor state and is single-use.
+ * <p>Keyword recognition compares source characters in place and allocates nothing. Integer values are accumulated during the scan with overflow detection; real values are decoded once at scan time and stored as raw bits. The instance holds mutable cursor state and is single-use.
  */
 public final class Lexer {
 
@@ -128,8 +117,7 @@ public final class Lexer {
             }
             advance();
         }
-        // Real literal: '.' immediately followed by a digit. A '.' followed by
-        // anything else (including a second '.') is left to the operator scan.
+        // Real literal: '.' immediately followed by a digit. A '.' followed by anything else (including a second '.') is left to the operator scan.
         if (pos + 1 < len && src.charAt(pos) == '.' && isDigit(src.charAt(pos + 1))) {
             advance();
             while (pos < len && isDigit(src.charAt(pos))) {

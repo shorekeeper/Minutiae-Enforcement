@@ -1,13 +1,9 @@
 package org.synergyst.minutiae.storage;
 
 /**
- * Precedent counts for a player under a specific rule (or joinder chain),
- * excluding sanctions whose decay window has elapsed.
+ * Precedent counts for a player under a specific rule (or joinder chain), excluding sanctions whose decay window has elapsed.
  *
- * <p>{@code priorSanctions} tallies non-warning sanctions and drives escalation;
- * {@code priorWarnings} tallies warnings and drives the warn-first gate;
- * {@code inProbation} reports whether an unexpired probation window applies,
- * aggravating a repeat offence.
+ * <p>{@code priorSanctions} tallies non-warning sanctions and drives escalation; {@code priorWarnings} tallies warnings and drives the warn-first gate; {@code inProbation} reports whether an unexpired probation window applies, aggravating a repeat offence.
  *
  * @param priorSanctions count of prior non-warning sanctions
  * @param priorWarnings  count of prior warnings

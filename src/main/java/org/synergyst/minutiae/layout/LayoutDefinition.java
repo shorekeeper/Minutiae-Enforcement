@@ -6,13 +6,9 @@ import org.synergyst.minutiae.time.DurationSpec;
 import java.util.List;
 
 /**
- * A single raw layout definition as read from configuration, before inheritance
- * resolution.
+ * A single raw layout definition as read from configuration, before inheritance resolution.
  *
- * <p>Nullable scalar fields distinguish "absent" (inherit from parent) from
- * "present" (override). The annotation list is never null; an entry-free
- * definition carries an empty list, and annotations are always additive under
- * inheritance rather than overriding.
+ * <p>Nullable scalar fields distinguish "absent" (inherit from parent) from "present" (override). The annotation list is never null; an entry-free definition carries an empty list, and annotations are always additive under inheritance rather than overriding.
  *
  * @param key         the layout key
  * @param isPrivate   whether the key is underscore-prefixed

@@ -7,12 +7,9 @@ import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
- * Identity-keyed side tables produced by elaboration and consumed by
- * evaluation.
+ * Identity-keyed side tables produced by elaboration and consumed by evaluation.
  *
- * <p>Keys are abstract-syntax node identities; the tables therefore attach
- * facts to occurrences, not to structurally equal expressions. The tables are
- * written by the single elaboration pass and are read-only thereafter.
+ * <p>Keys are abstract-syntax node identities; the tables therefore attach facts to occurrences, not to structurally equal expressions. The tables are written by the single elaboration pass and are read-only thereafter.
  */
 public final class ElabTables {
 
@@ -60,4 +57,7 @@ public final class ElabTables {
 
     /** Resolved parameter types of each lambda occurrence. */
     public final IdentityHashMap<Expr, List<Type>> lambdaParams = new IdentityHashMap<>(32);
+
+    /** Compiled pattern of each match operation whose right operand is a text literal, keyed by the binary expression. A match over a computed operand has no entry and compiles per evaluation. */
+    public final IdentityHashMap<Expr, java.util.regex.Pattern> patternOf = new IdentityHashMap<>(16);
 }
